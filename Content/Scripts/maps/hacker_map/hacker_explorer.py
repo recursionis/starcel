@@ -78,10 +78,10 @@ class HackerFileExplorer(FileExplorer):
             return
         self._configured = True
         self.current_folder = getattr(self.uobject, 'initial_path', None) or self.DEFAULT_FOLDER
-        from nd_table.unreal_integration import UnrealTableRenderer
+        from ue_math.nd_table.unreal_integration import UnrealTableRenderer
         self.renderer = UnrealTableRenderer(
             world=ui.get_world(), cell_spacing=90.0, orientation_preset='wall_table',
-            text_mode='3d', enable_resize=False, auto_size=False,
+            text_mode='3d', enable_resize=False, auto_size=False, editable=False,
             padding_y_pos=24.0, padding_y_neg=6.0, padding_z_pos=6.0, padding_z_neg=6.0)
         self.refresh()
 

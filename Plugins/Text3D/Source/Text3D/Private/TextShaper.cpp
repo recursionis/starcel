@@ -2,6 +2,7 @@
 
 
 #include "TextShaper.h"
+#include "Text3DEngineSubsystem.h"
 #include "Containers/Array.h"
 #include "Containers/UnrealString.h"
 #include "Fonts/FontCache.h"
@@ -69,7 +70,7 @@ FTextShaper::FTextShaper()
 	TextBiDiDetection = TextBiDi::CreateTextBiDi();
 }
 
-void FTextShaper::ShapeBidirectionalText(const FT_Face Face, const FString& Text, TArray<FShapedGlyphLine>& OutShapedLines)
+void FTextShaper::ShapeBidirectionalText(const FT_Face Face, const FT_Face FallbackFace, const FString& Text, TArray<FShapedGlyphLine>& OutShapedLines)
 {
 	TextBiDi::ETextDirection Direction = TextBiDiDetection->ComputeBaseDirection(Text);
 	check(Direction != TextBiDi::ETextDirection::Mixed);
@@ -92,7 +93,7 @@ void FTextShaper::ShapeBidirectionalText(const FT_Face Face, const FString& Text
 		}
 		else
 		{
-			PerformKerningTextShaping(Face, *Text, TextDirectionInfo.StartIndex, TextDirectionInfo.StartIndex + TextDirectionInfo.Length, OutShapedLines);
+			PerformKerningTextShaping(Face, FallbackFace, *Text, TextDirectionInfo.StartIndex, TextDirectionInfo.StartIndex + TextDirectionInfo.Length, OutShapedLines);
 		}
 	}
 
@@ -102,7 +103,7 @@ void FTextShaper::ShapeBidirectionalText(const FT_Face Face, const FString& Text
 	}
 }
 
-void FTextShaper::PerformKerningTextShaping(const FT_Face Face, const TCHAR* Text, const int32 StartIndex, const int32 EndIndex, TArray<FShapedGlyphLine>& OutShapedLines)
+void FTextShaper::PerformKerningTextShaping(const FT_Face Face, const FT_Face FallbackFace, const TCHAR* Text, const int32 StartIndex, const int32 EndIndex, TArray<FShapedGlyphLine>& OutShapedLines)
 {
 	const bool bHasKerning = FT_HAS_KERNING(Face) != 0;
 	for (int32 Index = StartIndex; Index < EndIndex; Index++)
@@ -113,23 +114,40 @@ void FTextShaper::PerformKerningTextShaping(const FT_Face Face, const TCHAR* Tex
 		}
 
 		const TCHAR CurrentChar = Text[Index];
+		const int32 SourceIndex = Index;
 		const bool bIsZeroWidthSpace = CurrentChar == TEXT('\u200B');
 		bool bIsWhitespace = bIsZeroWidthSpace || FText::IsWhitespace(CurrentChar);
 
-		FT_Load_Char(Face, CurrentChar, FT_LOAD_DEFAULT);
-		uint32 GlyphIndex = FT_Get_Char_Index(Face, CurrentChar);
+		// Characters past U+FFFF take two UTF-16 units but make one glyph
+		uint32 Codepoint = CurrentChar;
+		if (StringConv::IsHighSurrogate(Codepoint) && Index + 1 < EndIndex && StringConv::IsLowSurrogate(Text[Index + 1]))
+		{
+			Codepoint = StringConv::EncodeSurrogate(static_cast<uint16>(Codepoint), static_cast<uint16>(Text[Index + 1]));
+			Index++;
+		}
+
+		FT_Face GlyphFace = Face;
+		uint32 GlyphIndex = FT_Get_Char_Index(Face, Codepoint);
+		if (GlyphIndex == 0 && FallbackFace && !bIsWhitespace)
+		{
+			GlyphIndex = FT_Get_Char_Index(FallbackFace, Codepoint);
+			if (GlyphIndex != 0)
+			{
+				GlyphFace = FallbackFace;
+			}
+		}
 		if (GlyphIndex == 0)	// Get Space instead of invalid character
 		{
 			GlyphIndex = FT_Get_Char_Index(Face, ' ');
 			bIsWhitespace = true;
 		}
-		
+		const bool bIsFallback = GlyphFace != Face;
 
 		int16 XAdvance = 0;
 		if (!bIsZeroWidthSpace)
 		{
 			FT_Fixed AdvanceData = 0;
-			if (FT_Get_Advance(Face, GlyphIndex, 0, &AdvanceData) == 0)
+			if (FT_Get_Advance(GlyphFace, GlyphIndex, 0, &AdvanceData) == 0)
 			{
 				XAdvance = ((AdvanceData + (1 << 9)) >> 10) * FontInverseScale;
 			}
@@ -137,8 +155,8 @@ void FTextShaper::PerformKerningTextShaping(const FT_Face Face, const TCHAR* Tex
 
 		const int32 CurrentGlyphEntryIndex = OutShapedLines.Last().GlyphsToRender.AddDefaulted();
 		FShapedGlyphEntry& ShapedGlyphEntry = OutShapedLines.Last().GlyphsToRender[CurrentGlyphEntryIndex];
-		ShapedGlyphEntry.GlyphIndex = GlyphIndex;
-		ShapedGlyphEntry.SourceIndex = Index;
+		ShapedGlyphEntry.GlyphIndex = bIsFallback ? (GlyphIndex | FallbackGlyphFlag) : GlyphIndex;
+		ShapedGlyphEntry.SourceIndex = SourceIndex;
 		ShapedGlyphEntry.XAdvance = bIsZeroWidthSpace ? 0 : XAdvance;
 		ShapedGlyphEntry.YAdvance = 0;
 		ShapedGlyphEntry.XOffset = 0;
@@ -150,12 +168,14 @@ void FTextShaper::PerformKerningTextShaping(const FT_Face Face, const TCHAR* Tex
 		ShapedGlyphEntry.bIsVisible = !bIsWhitespace;
 
 		// Apply the kerning against the previous entry
-		if (CurrentGlyphEntryIndex > 0 && bHasKerning && ShapedGlyphEntry.bIsVisible)
+		if (CurrentGlyphEntryIndex > 0 && bHasKerning && ShapedGlyphEntry.bIsVisible && !bIsFallback)
 		{
 			FShapedGlyphEntry& PreviousShapedGlyphEntry = OutShapedLines.Last().GlyphsToRender[CurrentGlyphEntryIndex - 1];
 
+			// Kerning only applies between glyphs of the same face
 			FT_Vector KerningVector;
-			if (FT_Get_Kerning(Face, PreviousShapedGlyphEntry.GlyphIndex, ShapedGlyphEntry.GlyphIndex, FT_KERNING_DEFAULT, &KerningVector) == 0)
+			if ((PreviousShapedGlyphEntry.GlyphIndex & FallbackGlyphFlag) == 0 &&
+				FT_Get_Kerning(Face, PreviousShapedGlyphEntry.GlyphIndex, ShapedGlyphEntry.GlyphIndex, FT_KERNING_DEFAULT, &KerningVector) == 0)
 			{
 				const int8 Kerning = KerningVector.x * FontInverseScale;
 				PreviousShapedGlyphEntry.XAdvance += Kerning;

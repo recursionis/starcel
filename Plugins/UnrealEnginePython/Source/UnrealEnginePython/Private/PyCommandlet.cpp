@@ -29,6 +29,12 @@ int32 UPyCommandlet::Main(const FString& CommandLine)
 	TMap<FString, FString> Params;
 	ParseCommandLine(*CommandLine, Tokens, Switches, Params);
 
+	if (Tokens.Num() == 0)
+	{
+		UE_LOG(LogPython, Error, TEXT("No Python file given, use -run=Py <file>"));
+		return -1;
+	}
+
 	FString Filepath = Tokens[0];
 	if (!FPaths::FileExists(*Filepath))
 	{
@@ -89,7 +95,8 @@ int32 UPyCommandlet::Main(const FString& CommandLine)
 	for (int i = 0; i < PyArgv.Num(); i++)
 	{
 #if PY_MAJOR_VERSION >= 3
-		argv[i] = (wchar_t*)malloc(PyArgv[i].Len() + 1);
+		// Len() counts characters, malloc() bytes
+		argv[i] = (wchar_t*)malloc((PyArgv[i].Len() + 1) * sizeof(wchar_t));
 #if PLATFORM_MAC || PLATFORM_LINUX
 	#if ENGINE_MINOR_VERSION >= 20
 		wcsncpy(argv[i], (const wchar_t *) TCHAR_TO_WCHAR(*PyArgv[i].ReplaceEscapedCharWithChar()), PyArgv[i].Len() + 1);

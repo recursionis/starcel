@@ -52,6 +52,8 @@ dependencies = [
     "wmi; sys_platform == 'win32'",
     "GPUtil",
     "comtypes; sys_platform == 'win32'",
+    "zarr>=2.18,<3",
+    "numcodecs<0.16",
 ]
 
 [project.optional-dependencies]

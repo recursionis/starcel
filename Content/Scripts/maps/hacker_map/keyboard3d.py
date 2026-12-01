@@ -160,8 +160,8 @@ class KeyboardPanel(BasePanel):
 
     def _build_legends(self):
         """One nd_table per keyboard row, fitted onto the key caps."""
-        from nd_table.ndtable import Table
-        from nd_table.unreal_integration import UnrealTableRenderer
+        from ue_math.nd_table.ndtable import Table
+        from ue_math.nd_table.unreal_integration import UnrealTableRenderer
         self.keys = []      # (legend, vk, legend_actor, u, v, w_px)
         s = self.key_px * S / K
         for r, row in enumerate(self.rows):
@@ -171,7 +171,7 @@ class KeyboardPanel(BasePanel):
                 t[(c, 0)] = face
             rend = UnrealTableRenderer(
                 world=ui.get_world(), cell_spacing=K, orientation_preset='wall_table',
-                text_mode='3d', enable_resize=False, auto_size=False,
+                text_mode='3d', enable_resize=False, auto_size=False, editable=False,
                 padding_y_pos=0.0, padding_y_neg=0.0, padding_z_pos=0.0, padding_z_neg=0.0)
             for c, (legend, wu) in enumerate(row):
                 rend.set_user_size(0, c, wu * K)

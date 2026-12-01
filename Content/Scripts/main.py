@@ -8,17 +8,20 @@ with _warnings.catch_warnings():
     _warnings.filterwarnings('ignore', message='pkg_resources is deprecated', category=UserWarning)
     import fast_autocomplete
 import os, sys, subprocess, importlib, socket, struct, math, sympy, numba, kingdon, asyncio, time, random
+import ue_math.kingdon_fix    # mv.e13 = x
 from unreal_engine import FVector, FRotator, FTransform, FHitResult, CLASS_CONFIG, CLASS_DEFAULT_CONFIG, CPF_CONFIG, CPF_GLOBAL_CONFIG, CPF_EXPOSE_ON_SPAWN, CPF_NET, CPF_REP_NOTIFY
 from unreal_engine.classes import Actor, Character, PlayerController, StaticMeshActor, KismetMathLibrary, KismetSystemLibrary, Object, StrProperty, IntProperty, Blueprint, Material, Texture, LargeStringAsync, LargeStringRPCActor, StaticMesh, StaticMeshActor, AudioComponent
 from unreal_engine.enums import EInputEvent, ETraceTypeQuery, EDrawDebugTrace, EComponentMobility, EMouseCursor, ECollisionChannel
-import constants, windowtool
+import constants
+from system_tools import windowtool
 from constants import Constants, WorldSize
 from languages import *
 from cli import *
 from typing import List, Dict, Union, Optional
 from input_devices import Keyboard, Mouse, HotkeyManager, TraceHelper
 from ue_spawn import spawn_icon
-from icon_to_image import extract_icon
+from entity import Entity, color
+from system_tools.icon_to_image import extract_icon
 from test_spawn import test_spawn_all
 
 
@@ -75,11 +78,19 @@ class Main:
             # focus it (caret ready for typing, Ctrl+Enter to run).
             self.input.bind_press("=", self._unless_typing(self.spawn_executor))
 
+            # \: the same with a LaTeX formula (Ctrl+Enter or Escape when done).
+            self.input.bind_press("\\", self._unless_typing(self.spawn_latex))
+
             # P: switch possession between the drone and the stickman.
             self.input.bind_press("P", self._unless_typing(self.toggle_pawn))
-            # L: toggle background music on/off (temporary).
-            self.input.bind_press("L", self._unless_typing(self.toggle_music))
-            # self.input.bind_press("T", self.toggle_window_transparency)
+            # B: toggle background music on/off (temporary).
+            self.input.bind_press("B", self._unless_typing(self.toggle_music))
+            # L: look around with the AR glasses (RayNeo Air 2) on/off.
+            from ar_glasses.head_tracking import HeadTracking
+            self.head_tracking = HeadTracking(lambda: getattr(self, "pawn", None))
+            self.input.bind_press("L", self._unless_typing(self.head_tracking.toggle))
+            # T: toggle window transparency (standalone / packaged only).
+            self.input.bind_press("T", self._unless_typing(toggle_window_transparency))
 
         if is_dedicated_server: # WARNING, Only Client -> Server sending of Multi-GB strings currently implemented
             ue.log("BeginPlay on DEDICATED SERVER")
@@ -141,10 +152,11 @@ class Main:
             # self.test_cylinder()
             # self.test_text()
 
-            results = test_spawn_all(uobject=self.uobject, input_manager=self.input, tests=['test_earth'])  # was: ['test_text3d_click', 'test_text3d_executor', 'test_3d_table_5x5x5']
+            results = test_spawn_all(uobject=self.uobject, input_manager=self.input, tests=['test_cameras', 'test_table', 'test_nd_table', 'test_nd_table_text', 'test_nd_table_spread', 'test_3d_table_resize', 'test_3d_table_5x5x5', 'test_plot', 'test_math_examples', 'test_swaptube', 'test_manim', 'test_ga_graph', 'test_zoom_plot', 'test_latex'])
             print(results)
 
             self.spawn_icon_balls()
+            self.spawn_marcus()
 
         post_startup(self.uobject)
 
@@ -159,6 +171,9 @@ class Main:
 
         self._tick_icon_balls(delta_time)
 
+        if hasattr(self, 'head_tracking'):
+            self.head_tracking.tick()
+
         # self.input.print_cursor_info()
 
     def end_play(self, reason):
@@ -169,6 +184,8 @@ class Main:
             ue.remove_ticker(ticker)
             print(ticker, "stopped.")
         unreal_engine_tools.tickers.clear()
+        if hasattr(self, 'head_tracking'):
+            self.head_tracking.stop()
         if hasattr(self, 'input'):
             self.input.shutdown()
 
@@ -225,7 +242,7 @@ class Main:
         return _wrapped
 
     def toggle_music(self):
-        """L-key (temporary): stop the BackgroundMusic actor's audio if it's
+        """B-key (temporary): stop the BackgroundMusic actor's audio if it's
         playing, otherwise start it again."""
         bg_music = find_actor("BackgroundMusic")
         if bg_music is None:
@@ -239,9 +256,21 @@ class Main:
                 ac.call('Play')
                 ue.log("Background music: on")
 
+    def spawn_marcus(self):
+        """The Gemini chatbot: click him, or marcus("Hello") in an executor."""
+        try:
+            from marcus_ai.game import spawn_marcus
+            spawn_marcus(FVector(400, -300, 100), FRotator(0, 0, 143), floor=True)
+        except Exception as e:
+            ue.log_warning(f"spawn_marcus: {e}")
+
     def spawn_executor(self):
         from ue_spawn import spawn_focused_text3d_executor
         spawn_focused_text3d_executor()
+
+    def spawn_latex(self):
+        from ue_spawn import spawn_focused_latex
+        spawn_focused_latex()
 
     def toggle_pawn(self):
         """P-key: swap between the drone and the stickman. Both stay alive;
@@ -257,7 +286,9 @@ class Main:
         new_kind = "stickman" if self.controlling_drone else "drone"
         py_old = self._pawn_py(old)
         loc = old.get_actor_location()
-        look = self._view_rotation(pc)   # where you're looking right now
+        # Where you're looking right now (the body's part of it, when the AR
+        # glasses add the head's).
+        look = self.head_tracking.body_rotation(pc) or self._view_rotation(pc)
 
         # Park the outgoing pawn first so its spot is free.
         self._set_pawn_shown(old, False)
@@ -384,7 +415,7 @@ class Main:
     def spawn_icon_balls(self):
         """Queue desktop icons (like StaringAtSkyMap) to spawn one at a time
         at ICON_BALLS_ORIGIN; _tick_icon_balls does the actual spawning."""
-        from icon_to_image import get_folder_icons
+        from system_tools.icon_to_image import get_folder_icons
 
         self.icon_balls = []        # hold refs so GC doesn't eat them
         self._icon_ball_queue = []

@@ -54,7 +54,8 @@ class FTextShaper final
 public:
 	static FTextShaper* Get()							{ return Instance; }
 
-	void ShapeBidirectionalText(const FT_Face Face, const FString& Text, TArray<FShapedGlyphLine>& OutShapedLines);
+	/** FallbackFace (may be null) supplies left-to-right glyphs that Face doesn't have; their indices carry FallbackGlyphFlag */
+	void ShapeBidirectionalText(const FT_Face Face, const FT_Face FallbackFace, const FString& Text, TArray<FShapedGlyphLine>& OutShapedLines);
 
 	static void Initialize();
 	static void Cleanup();
@@ -64,7 +65,7 @@ private:
 	FTextShaper(const FTextShaper&) = delete;
 	FTextShaper& operator=(const FTextShaper&) = delete;
 
-	void PerformKerningTextShaping(const FT_Face Face, const TCHAR* Text, const int32 StartIndex, const int32 EndIndex, TArray<FShapedGlyphLine>& OutShapedLines);
+	void PerformKerningTextShaping(const FT_Face Face, const FT_Face FallbackFace, const TCHAR* Text, const int32 StartIndex, const int32 EndIndex, TArray<FShapedGlyphLine>& OutShapedLines);
 	void PerformHarfBuzzTextShaping(const FT_Face Face, const TCHAR* Text, const int32 StartIndex, const int32 EndIndex, TArray<FShapedGlyphLine>& OutShapedLines);
 	bool InsertSubstituteGlyphs(const FT_Face Face, const TCHAR* Text, const int32 Index, TArray<FShapedGlyphLine>& OutShapedLines);
 

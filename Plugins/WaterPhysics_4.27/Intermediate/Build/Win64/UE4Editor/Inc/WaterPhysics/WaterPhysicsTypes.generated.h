@@ -13,42 +13,42 @@ PRAGMA_DISABLE_DEPRECATION_WARNINGS
 #endif
 #define WATERPHYSICS_WaterPhysicsTypes_generated_h
 
-#define HostProject_Plugins_WaterPhysics_Source_WaterPhysics_Public_WaterPhysicsTypes_h_402_GENERATED_BODY \
+#define Starcel9_Plugins_WaterPhysics_4_27_Source_WaterPhysics_Public_WaterPhysicsTypes_h_402_GENERATED_BODY \
 	friend struct Z_Construct_UScriptStruct_FWaterPhysicsFilter_Statics; \
 	WATERPHYSICS_API static class UScriptStruct* StaticStruct();
 
 
 template<> WATERPHYSICS_API UScriptStruct* StaticStruct<struct FWaterPhysicsFilter>();
 
-#define HostProject_Plugins_WaterPhysics_Source_WaterPhysics_Public_WaterPhysicsTypes_h_373_GENERATED_BODY \
+#define Starcel9_Plugins_WaterPhysics_4_27_Source_WaterPhysics_Public_WaterPhysicsTypes_h_373_GENERATED_BODY \
 	friend struct Z_Construct_UScriptStruct_FActorComponentsSelection_Statics; \
 	static class UScriptStruct* StaticStruct();
 
 
 template<> WATERPHYSICS_API UScriptStruct* StaticStruct<struct FActorComponentsSelection>();
 
-#define HostProject_Plugins_WaterPhysics_Source_WaterPhysics_Public_WaterPhysicsTypes_h_92_GENERATED_BODY \
+#define Starcel9_Plugins_WaterPhysics_4_27_Source_WaterPhysics_Public_WaterPhysicsTypes_h_92_GENERATED_BODY \
 	friend struct Z_Construct_UScriptStruct_FWaterPhysicsSettings_Statics; \
 	static class UScriptStruct* StaticStruct();
 
 
 template<> WATERPHYSICS_API UScriptStruct* StaticStruct<struct FWaterPhysicsSettings>();
 
-#define HostProject_Plugins_WaterPhysics_Source_WaterPhysics_Public_WaterPhysicsTypes_h_74_GENERATED_BODY \
+#define Starcel9_Plugins_WaterPhysics_4_27_Source_WaterPhysics_Public_WaterPhysicsTypes_h_74_GENERATED_BODY \
 	friend struct Z_Construct_UScriptStruct_FTriangleSubdivisionSettings_Statics; \
 	static class UScriptStruct* StaticStruct();
 
 
 template<> WATERPHYSICS_API UScriptStruct* StaticStruct<struct FTriangleSubdivisionSettings>();
 
-#define HostProject_Plugins_WaterPhysics_Source_WaterPhysics_Public_WaterPhysicsTypes_h_57_GENERATED_BODY \
+#define Starcel9_Plugins_WaterPhysics_4_27_Source_WaterPhysics_Public_WaterPhysicsTypes_h_57_GENERATED_BODY \
 	friend struct Z_Construct_UScriptStruct_FTessellationSettings_Statics; \
 	WATERPHYSICS_API static class UScriptStruct* StaticStruct();
 
 
 template<> WATERPHYSICS_API UScriptStruct* StaticStruct<struct FTessellationSettings>();
 
-#define HostProject_Plugins_WaterPhysics_Source_WaterPhysics_Public_WaterPhysicsTypes_h_15_GENERATED_BODY \
+#define Starcel9_Plugins_WaterPhysics_4_27_Source_WaterPhysics_Public_WaterPhysicsTypes_h_15_GENERATED_BODY \
 	friend struct Z_Construct_UScriptStruct_FGetWaterInfoResult_Statics; \
 	WATERPHYSICS_API static class UScriptStruct* StaticStruct();
 
@@ -56,7 +56,7 @@ template<> WATERPHYSICS_API UScriptStruct* StaticStruct<struct FTessellationSett
 template<> WATERPHYSICS_API UScriptStruct* StaticStruct<struct FGetWaterInfoResult>();
 
 #undef CURRENT_FILE_ID
-#define CURRENT_FILE_ID HostProject_Plugins_WaterPhysics_Source_WaterPhysics_Public_WaterPhysicsTypes_h
+#define CURRENT_FILE_ID Starcel9_Plugins_WaterPhysics_4_27_Source_WaterPhysics_Public_WaterPhysicsTypes_h
 
 
 #define FOREACH_ENUM_EWATERPHYSICSFILTERTYPE(op) \

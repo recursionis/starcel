@@ -499,9 +499,12 @@ class Main:
 
     def _on_wheel(self, steps):
         """Wheel over: terminal = scrollback, filesystem = scroll the
-        listing, network = zoom the globe (clipped to its window)."""
+        listing, network = zoom the globe (clipped to its window). Elsewhere: the
+        plot under the cursor, if any."""
         panel, hit = self._panel_under_cursor()
         if panel is None:
+            import plot_scroll
+            plot_scroll.scroll(steps)
             return
         try:
             if panel.key == 'terminal':

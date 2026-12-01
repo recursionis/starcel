@@ -9,6 +9,9 @@
 #include "Text3DEngineSubsystem.generated.h"
 
 
+/** Set on glyph indices that belong to the fallback face instead of the font's own face */
+constexpr uint32 FallbackGlyphFlag = 0x80000000;
+
 USTRUCT()
 struct FCachedFontMeshes
 {
@@ -37,6 +40,10 @@ public:
 	~FCachedFontData();
 
 	FT_Face GetFreeTypeFace();
+
+	/** Face used for characters the font doesn't have (Segoe UI Symbol), null if unavailable */
+	FT_Face GetFallbackFace();
+
 	const FString& GetFontName();
 
 	void LoadFreeTypeFace();
@@ -61,6 +68,9 @@ public:
 
 private:
 	FT_Face FreeTypeFace;
+	FT_Face FallbackFace;
+	bool bFallbackLoaded;
+	TArray<uint8> FallbackData;
 	FString FontName;
 	TArray<uint8> Data;
 	TSharedPtr<int32> CacheCounter;

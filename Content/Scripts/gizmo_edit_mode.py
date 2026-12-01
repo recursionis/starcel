@@ -40,6 +40,8 @@ def _log(msg):
 
 
 class GizmoEditMode:
+    active = None               # the one that is enabled
+
     def __init__(self, uobject, input_manager):
         self.uobject = uobject
         self.input = input_manager
@@ -66,6 +68,7 @@ class GizmoEditMode:
         if self.enabled:
             return
         self.enabled = True
+        GizmoEditMode.active = self
         self._enabled_at = time.monotonic()
         self._cursor_was_visible = bool(getattr(self.input, '_cursor_visible', False))
         if not self._cursor_was_visible:
@@ -77,6 +80,7 @@ class GizmoEditMode:
         if not self.enabled:
             return
         self.enabled = False
+        GizmoEditMode.active = None
         self.deselect()
         if not self._cursor_was_visible and getattr(self.input, '_cursor_visible', False):
             self.input.show_cursor(False)

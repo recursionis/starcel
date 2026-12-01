@@ -1,3 +1,5 @@
+import ast
+
 import unreal_engine as ue
 
 
@@ -24,6 +26,41 @@ import unreal_engine as ue
 # host BP forgot to flip bStartWithTickEnabled.
 
 
+def execute_code(code, env):
+    """Run *code* in *env*. Returns (result, error).
+
+    The result is the value of the last line when it is an expression (like
+    a notebook cell), else None. error is the exception raised, or None.
+    """
+    try:
+        tree = ast.parse(code, '<text3d>')
+        last = None
+        if tree.body and isinstance(tree.body[-1], ast.Expr):
+            last = ast.Expression(tree.body.pop().value)
+        exec(compile(tree, '<text3d>', 'exec'), env)
+        if last is None:
+            return None, None
+        return eval(compile(last, '<text3d>', 'eval'), env), None
+    except Exception as e:
+        return None, e
+
+
+def is_plain_text(code, error):
+    """True when *code* failed because it is text rather than Python: it
+    doesn't parse, or is just an unknown name ('Hello', 'file.py')."""
+    if isinstance(error, SyntaxError):
+        return True
+    if not isinstance(error, NameError):
+        return False
+    try:
+        node = ast.parse(code.strip(), mode='eval').body
+    except (SyntaxError, ValueError):
+        return False
+    while isinstance(node, ast.Attribute):
+        node = node.value
+    return isinstance(node, ast.Name)
+
+
 class PyActorText3DExecutor:
     """Run the BP_Cell child's text as Python on Ctrl+Enter, Shift+Enter, or click."""
 
@@ -41,6 +78,10 @@ class PyActorText3DExecutor:
         # returns from BeginPlay, so it's not visible here. Read on first tick.
         self._text3d_actor = None
         self._first_tick = True
+        # Outcome of the last run
+        self.last_code = None
+        self.last_result = None
+        self.last_error = None
         self._prev_ctrl_enter_down = False
         self._prev_shift_enter_down = False
         self._prev_mouse_down = False
@@ -54,10 +95,10 @@ class PyActorText3DExecutor:
         # Force tick on regardless of BP defaults — without this the Win32
         # poll never runs and Ctrl+Enter / Shift+Enter silently do nothing.
         try:
-            self.uobject.set_actor_tick_enabled(True)
+            self.uobject.SetActorTickEnabled(True)
         except Exception as e:
             ue.log_warning(
-                f'PyActorText3DExecutor: set_actor_tick_enabled failed ({e})')
+                f'PyActorText3DExecutor: SetActorTickEnabled failed ({e})')
 
         # Player controller for cursor trace + click event routing.
         self._player_controller = None
@@ -82,7 +123,8 @@ class PyActorText3DExecutor:
                 f'PyActorText3DExecutor: ctypes init failed ({e}); '
                 'Ctrl+Enter / Shift+Enter execution disabled.')
 
-        ue.log(f'PyActorText3DExecutor: ready on {self.uobject.get_name()}')
+        if self._VERBOSE:
+            ue.log(f'PyActorText3DExecutor: ready on {self.uobject.get_name()}')
 
     def tick(self, dt):
         if self._first_tick:
@@ -96,10 +138,11 @@ class PyActorText3DExecutor:
                     'PyActorText3DExecutor: parent.text3d_actor missing — '
                     'spawn via ue_spawn.spawn_text3d_executor.')
             else:
-                ue.log(
-                    f'PyActorText3DExecutor: bound to '
-                    f'{self._text3d_actor.get_name()} '
-                    f'(Ctrl+Enter, Shift+Enter, or click to run)')
+                if self._VERBOSE:
+                    ue.log(
+                        f'PyActorText3DExecutor: bound to '
+                        f'{self._text3d_actor.get_name()} '
+                        f'(Ctrl+Enter, Shift+Enter, or click to run)')
                 # Register the child with PyActorText3D's typing system so
                 # clicking the text focuses it for editing.  Without this,
                 # the global click poll treats every click on this child
@@ -220,7 +263,7 @@ class PyActorText3DExecutor:
         # fires unfocused, all executors run — silently skip texts that don't
         # parse as Python rather than spamming SyntaxError warnings.
         try:
-            compiled = compile(code, '<text3d>', 'exec')
+            compile(code, '<text3d>', 'exec')
         except SyntaxError:
             return
 
@@ -235,15 +278,21 @@ class PyActorText3DExecutor:
             'actor': self._text3d_actor,
             'parent': self.uobject,
         }
+        if 'marcus' in code:
+            try:
+                from marcus_ai import marcus    # the Gemini chatbot: marcus("Hello")
+                env['marcus'] = marcus
+            except Exception as e:
+                ue.log_warning(f'PyActorText3DExecutor: no marcus: {e}')
         # Running must not move the edit caret. Executed code routinely
         # rebuilds the scene, which resets PyActorText3D's class-level caret
         # state to 0 — so snapshot the caret before exec and re-pin it after,
         # leaving the user where they were typing.
         caret = self._snapshot_caret()
-        try:
-            exec(compiled, env)
-        except Exception as e:
-            ue.log_warning(f'PyActorText3DExecutor: exec failed: {e}')
+        result, error = execute_code(code, env)
+        self.last_code, self.last_result, self.last_error = code, result, error
+        if error is not None:
+            ue.log_warning(f'PyActorText3DExecutor: exec failed: {error}')
         self._restore_caret(caret)
         self._arm_relayout_watch(caret is not None)
 
@@ -371,3 +420,42 @@ class PyActorText3DExecutor:
             except Exception:
                 sig += [None, None, None]
         return tuple(sig)
+
+
+class PyActorTableCell(PyActorText3DExecutor):
+    """Executor of a table's cell (or label).
+
+    Clicking it edits it; Ctrl+Enter runs it, through the table for cells so
+    that formulas and cell references work. Runs only while focused, and only
+    ticks then: tables have hundreds of these.
+    """
+
+    def begin_play(self):
+        PyActorText3DExecutor.begin_play(self)
+        self.uobject.SetActorTickEnabled(False)
+
+    def on_focus(self, focused):
+        # An Enter already held down isn't a new press
+        self._prev_ctrl_enter_down = self._prev_shift_enter_down = True
+        self._watch_relayout = False
+        self.uobject.SetActorTickEnabled(focused)
+
+    def _poll_click(self):
+        pass    # clicks place the caret
+
+    def _is_target_focused(self):
+        from actors.pyactor_global_click import PyActorGlobalClick
+        return PyActorGlobalClick.get_focused_actor() is self._text3d_actor
+
+    def _run_code(self, trigger='?'):
+        from actors.pyactor_text3d import PyActorText3D
+        renderer = PyActorText3D._watched_renderer.get(self._text3d_actor)
+        if renderer is None or getattr(self._text3d_actor, 'cell_data', None) is None:
+            PyActorText3DExecutor._run_code(self, trigger)
+            return
+        caret = self._snapshot_caret()
+        data = renderer.run_cell(self._text3d_actor)
+        self.last_code = data.code
+        self.last_result, self.last_error = data.result, data.error
+        self._restore_caret(caret)
+        self._arm_relayout_watch(caret is not None)

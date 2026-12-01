@@ -272,7 +272,7 @@ class Main:
 
     def _load_icons(self):
         """[(path, PIL image), ...] for the icons in ICON_FOLDER."""
-        from icon_to_image import get_folder_icons
+        from system_tools.icon_to_image import get_folder_icons
         try:
             icons = list(get_folder_icons(ICON_FOLDER).items())
         except Exception as e:

@@ -1,0 +1,48 @@
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\WaterPhysics_4.27\Intermediate\Build\Win64\UE4Editor\Development\WaterPhysicsEditor\Definitions.WaterPhysicsEditor.h
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/WaterPhysics_4.27/Source/WaterPhysicsEditor/Private/ActorComponentsSelectionCustomization.cpp
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\WaterPhysics_4.27\Source\WaterPhysicsEditor\Private\ActorComponentsSelectionCustomization.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\WaterPhysics_4.27\Source\WaterPhysics\Public\WaterPhysicsTypes.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\WaterPhysics_4.27\Intermediate\Build\Win64\UE4Editor\Inc\WaterPhysics\WaterPhysicsTypes.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Editor\PropertyEditor\Public\DetailWidgetRow.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\SlateCore\Public\Styling/SlateIconFinder.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Editor\UnrealEd\Public\SListViewSelectorDropdownMenu.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Slate\Public\Widgets/Input/SSearchBox.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Editor\UnrealEd\Public\EditorCategoryUtils.h
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/WaterPhysics_4.27/Source/WaterPhysicsEditor/Private/WaterPhysicsCollisionComponentVisualizer.cpp
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\WaterPhysics_4.27\Source\WaterPhysicsEditor\Private\WaterPhysicsCollisionComponentVisualizer.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Editor\UnrealEd\Public\ComponentVisualizer.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\UnrealEd\ComponentVisualizer.generated.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\WaterPhysics_4.27\Source\WaterPhysics\Public\WaterPhysicsCollisionComponent.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\WaterPhysics_4.27\Source\WaterPhysics\Public\WaterPhysicsCollisionInterface.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\WaterPhysics_4.27\Intermediate\Build\Win64\UE4Editor\Inc\WaterPhysics\WaterPhysicsCollisionInterface.generated.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\WaterPhysics_4.27\Intermediate\Build\Win64\UE4Editor\Inc\WaterPhysics\WaterPhysicsCollisionComponent.generated.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\WaterPhysics_4.27\Source\WaterPhysics\Public\WaterPhysicsMath.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Public\EngineUtils.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\ProfilingDebugging/ProfilingHelpers.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\GameFramework/WorldSettings.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\GameFramework/DamageType.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\DamageType.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\GameFramework/Info.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\Info.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\Sound/AudioVolume.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\GameFramework/Volume.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\Volume.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\Sound\ReverbSettings.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\ReverbSettings.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\AudioVolume.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\CoreUObject\Public\UObject/ConstructorHelpers.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\WorldSettings.generated.h
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/WaterPhysics_4.27/Source/WaterPhysicsEditor/Private/WaterPhysicsEditorModule.cpp
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\WaterPhysics_4.27\Source\WaterPhysicsEditor\Private\WaterPhysicsEditorModule.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\WaterPhysics_4.27\Source\WaterPhysics\Public\WaterPhysicsApp.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\WaterPhysics_4.27\Source\WaterPhysicsEditor\Private\WaterPhysicsFilterCustomization.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Editor\UnrealEd\Public\UnrealEdGlobals.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Editor\UnrealEd\Classes\Editor/UnrealEdEngine.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Editor\UnrealEd\Public\IPackageAutoSaver.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Developer\SourceControl\Public\ISourceControlProvider.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Developer\SourceControl\Public\ISourceControlOperation.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Developer\SourceControl\Public\ISourceControlState.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Editor\UnrealEd\Public\IDDCNotifications.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Editor\UnrealEd\Public\ComponentVisualizerManager.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\UnrealEd\UnrealEdEngine.generated.h
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/WaterPhysics_4.27/Source/WaterPhysicsEditor/Private/WaterPhysicsFilterCustomization.cpp

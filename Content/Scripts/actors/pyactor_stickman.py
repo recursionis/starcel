@@ -418,7 +418,7 @@ class PyActorStickMan:
                 ue.log_warning(f"PyActorStickMan: SetOwnerNoSee({c.get_name()}): {e}")
 
     def _on_scroll_up(self):
-        """Ctrl: grow / Alt: camera closer / Shift: faster"""
+        """Ctrl: grow / Alt: camera closer / Shift: faster / none: zoom plot"""
         if not self._alive() or self._is_typing():
             return
         if self.input.is_key_down("Ctrl"):
@@ -430,9 +430,11 @@ class PyActorStickMan:
                 ue.log(f"PyActorStickMan: camera distance -> {self._target_arm_length:.0f}")
         elif self.input.is_key_down("Shift"):
             self._scale_speed(self.speed_selector.increase_value)
+        else:
+            self._scroll_plot(+1)
 
     def _on_scroll_down(self):
-        """Ctrl: shrink / Alt: camera farther / Shift: slower"""
+        """Ctrl: shrink / Alt: camera farther / Shift: slower / none: zoom plot"""
         if not self._alive() or self._is_typing():
             return
         if self.input.is_key_down("Ctrl"):
@@ -444,6 +446,13 @@ class PyActorStickMan:
                 ue.log(f"PyActorStickMan: camera distance -> {self._target_arm_length:.0f}")
         elif self.input.is_key_down("Shift"):
             self._scale_speed(self.speed_selector.decrease_value)
+        else:
+            self._scroll_plot(-1)
+
+    def _scroll_plot(self, steps):
+        """No modifier: zoom the plot being pointed at"""
+        import plot_scroll
+        plot_scroll.scroll(steps)
 
     def _scale_speed(self, fn):
         """Scale walk speed AND acceleration/braking by the same factor.

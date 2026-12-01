@@ -1,0 +1,15 @@
+/NOLOGO
+/errorReport:prompt
+/MACHINE:x64
+/SUBSYSTEM:WINDOWS
+/DEF
+/NAME:"UE4Editor-VRM4U.dll"
+/IGNORE:4221
+/NODEFAULTLIB
+"C:\Users\Nick\Documents\Unreal Projects\Starcel9\Intermediate\Build\Win64\Starcel9Editor\Development\UnrealEd\SharedPCH.UnrealEd.ShadowErrors.h.obj"
+"C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Intermediate\Build\Win64\UE4Editor\Development\VRM4U\Module.VRM4U.cpp.obj"
+"C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Intermediate\Build\Win64\UE4Editor\Development\VRM4U\Module.VRM4U.gen.1_of_3.cpp.obj"
+"C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Intermediate\Build\Win64\UE4Editor\Development\VRM4U\Module.VRM4U.gen.2_of_3.cpp.obj"
+"C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Intermediate\Build\Win64\UE4Editor\Development\VRM4U\Module.VRM4U.gen.3_of_3.cpp.obj"
+"C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Intermediate\Build\Win64\UE4Editor\Development\VRM4U\Default.rc2.res"
+/OUT:"C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Intermediate\Build\Win64\UE4Editor\Development\VRM4U\UE4Editor-VRM4U.lib"

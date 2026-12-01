@@ -1,0 +1,12 @@
+/NOLOGO
+/errorReport:prompt
+/MACHINE:x64
+/SUBSYSTEM:WINDOWS
+/DEF
+/NAME:"UE4Editor-WaterPhysicsEditor.dll"
+/IGNORE:4221
+/NODEFAULTLIB
+"C:\Users\Nick\Documents\Unreal Projects\Starcel9\Intermediate\Build\Win64\Starcel9Editor\Development\UnrealEd\SharedPCH.UnrealEd.ShadowErrors.h.obj"
+"C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\WaterPhysics_4.27\Intermediate\Build\Win64\UE4Editor\Development\WaterPhysicsEditor\Module.WaterPhysicsEditor.cpp.obj"
+"C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\WaterPhysics_4.27\Intermediate\Build\Win64\UE4Editor\Development\WaterPhysicsEditor\Default.rc2.res"
+/OUT:"C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\WaterPhysics_4.27\Intermediate\Build\Win64\UE4Editor\Development\WaterPhysicsEditor\UE4Editor-WaterPhysicsEditor.lib"

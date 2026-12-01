@@ -1,0 +1,11 @@
+{
+	"RemapUnityFiles": 
+	{
+		"Module.WaterPhysicsEditor.cpp.obj": [
+			"ActorComponentsSelectionCustomization.cpp.obj",
+			"WaterPhysicsCollisionComponentVisualizer.cpp.obj",
+			"WaterPhysicsEditorModule.cpp.obj",
+			"WaterPhysicsFilterCustomization.cpp.obj"
+		]
+	}
+}

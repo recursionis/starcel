@@ -84,7 +84,7 @@ class Main:
     def _spawn_apples(self):
         # Lazy imports — keep module-level cost low; UE Python loads this
         # file at engine init.
-        from icon_to_image import get_folder_icons
+        from system_tools.icon_to_image import get_folder_icons
         from ue_spawn import spawn_icon
         from test_spawn import _cylinder_point_cloud
 

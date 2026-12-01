@@ -639,7 +639,7 @@ void UText3DComponent::BuildTextMesh(const bool bCleanCache)
 	ShapedText->FontAscender = Face->size->metrics.ascender * FontInverseScale;
 	ShapedText->FontDescender = Face->size->metrics.descender * FontInverseScale;
 
-	FTextShaper::Get()->ShapeBidirectionalText(Face, Text.ToString(), ShapedText->Lines);
+	FTextShaper::Get()->ShapeBidirectionalText(Face, CachedFontData.GetFallbackFace(), Text.ToString(), ShapedText->Lines);
 
 	CalculateTextWidth();
 	TextRoot->SetRelativeScale3D(GetTextScale());

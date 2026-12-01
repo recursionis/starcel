@@ -26,7 +26,7 @@ _SCRIPT_DIR = Path(__file__).resolve().parent.parent  # Content/Scripts
 _DATA_DIR = Path(os.environ.get("APPDATA", str(Path.home()))) / "sysinfo"
 _RESULT_FILE = _DATA_DIR / "sysmon_text.txt"
 _PID_FILE = _DATA_DIR / "sysmon_worker.pid"
-_WORKER_PY = _SCRIPT_DIR / "sysinfo_worker.py"
+_WORKER_PY = _SCRIPT_DIR / "system_tools" / "sysinfo_worker.py"
 
 
 def _find_python():

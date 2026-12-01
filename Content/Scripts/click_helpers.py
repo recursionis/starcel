@@ -47,20 +47,10 @@ def setup_player_controller(uobject):
 def is_mouse_down(player_controller) -> bool:
     """Check if left mouse button is currently held.
 
-    Tries multiple UEP API styles for compatibility across engine versions.
-    Returns False if player_controller is None or all methods fail.
+    Returns False if player_controller is None or the call fails.
     """
     if player_controller is None:
         return False
-    try:
-        from unreal_engine import FKey
-        return player_controller.IsInputKeyDown(FKey('LeftMouseButton'))
-    except Exception:
-        pass
-    try:
-        return player_controller.IsInputKeyDown('LeftMouseButton')
-    except Exception:
-        pass
     try:
         return player_controller.is_input_key_down('LeftMouseButton')
     except Exception:

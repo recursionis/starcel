@@ -2,7 +2,7 @@ import os
 import subprocess
 import unreal_engine as ue
 from unreal_engine import FVector
-import icon_picker
+from system_tools import icon_picker
 
 # Python component: hover-shrink + clickable file-open for spawn_icon
 #

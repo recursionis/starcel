@@ -1,0 +1,463 @@
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Intermediate\Build\Win64\UE4Editor\Development\VRM4ULoader\Definitions.VRM4ULoader.h
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/VRM4U/Source/VRM4ULoader/Private/LoaderBPFunctionLibrary.cpp
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4ULoader\Public\LoaderBPFunctionLibrary.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4ULoader\Public\VrmConvert.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Misc/EngineVersionComparison.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4U\Public\VrmUtil.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Intermediate\Build\Win64\UE4Editor\Inc\VRM4U\VrmUtil.generated.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4ULoader\Public\VrmJson.h
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\vector
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\xmemory
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\limits
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\cfloat
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\cwchar
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\cstdio
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\isa_availability.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson/document.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\reader.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\allocators.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\rapidjson.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\ucrt\inttypes.h
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\cassert
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\ucrt\assert.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\internal/meta.h
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\memory
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\iosfwd
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\stream.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\encodings.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\encodedstream.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\stream.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\memorystream.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\stream.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\internal/clzll.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\internal/stack.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\internal\swap.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\internal/strtod.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\internal\ieee754.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\internal\biginteger.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\internal\diyfp.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\internal\pow10.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\error/error.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\internal/strfunc.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\internal\../stream.h
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\iterator
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/Importer.hpp
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/types.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/defs.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/config.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/vector2.h
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\cmath
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/vector3.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/color4.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/matrix3x3.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/matrix4x4.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/quaternion.h
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\string
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\xstring
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\cctype
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp\vector2.inl
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp\vector3.inl
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp\color4.inl
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp\matrix3x3.inl
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\algorithm
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp\matrix4x4.inl
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp\MathFunctions.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp\quaternion.inl
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/scene.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/texture.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp\./Compiler/pushpack1.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp\./Compiler/poppack1.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/mesh.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/aabb.h
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\unordered_set
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\xhash
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\list
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\xbit_ops.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/light.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/camera.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/material.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp\./Compiler/pushpack1.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp\./Compiler/poppack1.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp\material.inl
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/anim.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/metadata.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/postprocess.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/GltfMaterial.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\assimp\include\assimp/vrm/vrmmeta.h
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\map
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\xtree
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\stdexcept
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Intermediate\Build\Win64\UE4Editor\Inc\VRM4ULoader\LoaderBPFunctionLibrary.generated.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4ULoader\Public\VrmSkeletalMesh.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Intermediate\Build\Win64\UE4Editor\Inc\VRM4ULoader\VrmSkeletalMesh.generated.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4U\Public\VrmModelActor.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Intermediate\Build\Win64\UE4Editor\Inc\VRM4U\VrmModelActor.generated.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4U\Public\VrmAssetListObject.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\CoreUObject\Public\UObject/NoExportTypes.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\CoreUObject\Public\UObject/PropertyAccessUtil.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Math/UnitConversion.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Math/UnitConversion.inl
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Internationalization/PolyglotTextData.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4U\Public\VrmImportMaterialSet.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Intermediate\Build\Win64\UE4Editor\Inc\VRM4U\VrmImportMaterialSet.generated.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Intermediate\Build\Win64\UE4Editor\Inc\VRM4U\VrmAssetListObject.generated.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4U\Public\VrmMetaObject.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Intermediate\Build\Win64\UE4Editor\Inc\VRM4U\VrmMetaObject.generated.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4U\Public\VrmLicenseObject.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Intermediate\Build\Win64\UE4Editor\Inc\VRM4U\VrmLicenseObject.generated.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4U\Public\Vrm1LicenseObject.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Intermediate\Build\Win64\UE4Editor\Inc\VRM4U\Vrm1LicenseObject.generated.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4ULoader\Private\VrmAsyncLoadAction.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4ULoader\Private\VRM4ULoaderLog.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Public\Rendering/SkeletalMeshLODRenderData.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Public\Rendering/MultiSizeIndexContainer.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Public\Rendering/SkeletalMeshVertexBuffer.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Public\Rendering/SkeletalMeshDuplicatedVerticesBuffer.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Public\Rendering/SkeletalMeshVertexClothBuffer.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Public\Rendering/MorphTargetVertexInfoBuffers.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Public\Rendering/SkeletalMeshRenderData.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\Animation/MorphTarget.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\UObject/EditorObjectVersion.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\MorphTarget.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Public\Animation/NodeMappingContainer.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\NodeMappingContainer.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\Animation/PoseAsset.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\PoseAsset.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Public\Rendering/SkeletalMeshModel.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Public\Rendering/SkeletalMeshLODModel.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Public\Rendering/SkeletalMeshLODImporterData.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Math/GenericOctree.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Math\GenericOctreePublic.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Math\GenericOctree.inl
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\PhysicsEngine/PhysicsConstraintTemplate.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\PhysicsConstraintTemplate.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Misc/FeedbackContext.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Misc/SlowTaskStack.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Misc/FileHelper.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\Engine/SkeletalMeshSocket.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\SkeletalMeshSocket.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\EditorFramework/AssetImportData.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\AssetImportData.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\ImageWrapper\Public\IImageWrapper.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\ImageWrapper\Public\IImageWrapperModule.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\AssetRegistry\Public\AssetRegistry/AssetRegistryModule.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\AssetRegistry\Public\AssetRegistry/IAssetRegistry.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\CoreUObject\Public\Misc/AssetRegistryInterface.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\AssetRegistry\IAssetRegistry.generated.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4U\Public\VrmRigHeader.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Windows/AllowWindowsPlatformTypes.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Windows/WindowsHWrapper.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Windows/PreWindowsApi.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Windows/MinWindows.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\Windows.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\sdkddkver.h
+C:\Program Files (x86)\Microsoft Visual Studio\2019\Community\VC\Tools\MSVC\14.29.30133\INCLUDE\excpt.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\windef.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\minwindef.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\winnt.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\kernelspecs.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\basetsd.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\guiddef.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack4.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack4.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack4.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack2.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack2.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack2.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack8.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack1.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack1.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\apiset.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\ktmtypes.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\winbase.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\apisetcconv.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\minwinbase.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\apiquery2.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\processenv.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\fileapifromapp.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\fileapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\debugapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\utilapiset.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\handleapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\errhandlingapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\fibersapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\namedpipeapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\profileapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\heapapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\ioapiset.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\synchapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\interlockedapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\processthreadsapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\sysinfoapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\memoryapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\enclaveapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\threadpoollegacyapiset.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\threadpoolapiset.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\jobapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\jobapi2.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\wow64apiset.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\libloaderapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\securitybaseapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\namespaceapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\systemtopologyapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\processtopologyapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\securityappcontainer.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\realtimeapiset.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\winerror.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\timezoneapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\wingdi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack1.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack2.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack4.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack4.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\winuser.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack2.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\tvout.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\winnls.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\datetimeapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\stringapiset.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\winnls.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\wincon.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\wincontypes.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\consoleapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\consoleapi2.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\consoleapi3.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\winver.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\verrsrc.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\winreg.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\reason.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\winnetwk.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\wnnc.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\stralign.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\imm.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\ime_cmodes.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Windows/PostWindowsApi.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Windows/HideWindowsPlatformTypes.h
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/VRM4U/Source/VRM4ULoader/Private/VRM4ULoaderModule.cpp
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Windows/AllowWindowsPlatformTypes.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\shellapi.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Windows/HideWindowsPlatformTypes.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\ApplicationCore\Public\Windows/WindowsApplication.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Windows/AllowWindowsPlatformTypes.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\Ole2.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack8.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\objbase.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\rpc.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack8.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\rpcdce.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\rpcdcep.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\rpcnsi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\rpcnterr.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\rpcasync.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack8.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\rpcndr.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack8.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\rpcnsip.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\rpcsal.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack8.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\combaseapi.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack8.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\wtypesbase.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\guiddef.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\unknwnbase.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\objidlbase.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\guiddef.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\cguid.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\coml2api.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\objidl.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\unknwn.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\wtypes.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\propidlbase.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\oaidl.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\urlmon.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\oleidl.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\servprov.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\msxml.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\propidl.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\oleauto.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack8.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\ShObjIdl.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\docobj.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\ocidl.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\shtypes.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack1.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack1.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack8.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack1.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\comcat.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\prsht.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack8.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\propsys.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\StructuredQueryCondition.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\propkeydef.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\ObjectArray.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\shobjidl_core.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\sherrors.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack8.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack8.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\prsht.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack8.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\commctrl.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\prsht.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack1.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack1.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack1.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack1.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack1.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\dpa_dsa.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack8.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack8.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack8.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack8.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack1.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\pshpack8.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\shared\poppack.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Windows/HideWindowsPlatformTypes.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\ApplicationCore\Public\GenericPlatform/IForceFeedbackSystem.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\ApplicationCore\Public\GenericPlatform/IInputInterface.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\ApplicationCore\Public\Windows/WindowsTextInputMethodSystem.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\ApplicationCore\Public\GenericPlatform/ITextInputMethodSystem.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\ApplicationCore\Public\Windows/TextStoreACP.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Windows/AllowWindowsPlatformTypes.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\TextStor.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\msctf.h
+C:\Program Files (x86)\Windows Kits\10\include\10.0.26100.0\um\ctfutb.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Microsoft/COMPointer.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Windows/HideWindowsPlatformTypes.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Windows/AllowWindowsPlatformTypes.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Windows/HideWindowsPlatformTypes.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4U\Public\VrmDropFiles.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Intermediate\Build\Win64\UE4Editor\Inc\VRM4U\VrmDropFiles.generated.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4U\Public\VrmRuntimeSettings.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Intermediate\Build\Win64\UE4Editor\Inc\VRM4U\VrmRuntimeSettings.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Projects\Public\Interfaces/IPluginManager.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Projects\Public\PluginDescriptor.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Projects\Public\ModuleDescriptor.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Json\Public\Serialization/JsonWriter.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Json\Public\Serialization/JsonTypes.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Projects\Public\CustomBuildSteps.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Projects\Public\LocalizationDescriptor.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Projects\Public\PluginReferenceDescriptor.h
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/VRM4U/Source/VRM4ULoader/Private/VrmAsyncLoadAction.cpp
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/VRM4U/Source/VRM4ULoader/Private/VrmConvert.cpp
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/VRM4U/Source/VRM4ULoader/Private/VrmConvertHumanoid.cpp
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4ULoader\Public\VrmConvertHumanoid.h
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/VRM4U/Source/VRM4ULoader/Private/VrmConvertIKRig.cpp
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4ULoader\Public\VrmConvertIKRig.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4U\Public\VrmBPFunctionLibrary.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\Engine/TextureRenderTarget2D.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\Engine/TextureRenderTarget.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\TextureRenderTarget.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\TextureRenderTarget2D.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\LiveLinkInterface\Public\LiveLinkTypes.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\LiveLinkInterface\Public\LiveLinkRefSkeleton.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\LiveLinkInterface\LiveLinkRefSkeleton.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\LiveLinkInterface\LiveLinkTypes.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\CinematicCamera/Public/CineCameraComponent.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\Camera/CameraComponent.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\CameraComponent.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\CinematicCamera\CineCameraComponent.generated.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Intermediate\Build\Win64\UE4Editor\Inc\VRM4U\VrmBPFunctionLibrary.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\Animation/Rig.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\Rig.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Editor\Persona\Public\IPersonaToolkit.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Editor\Persona\Public\PersonaModule.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Editor\Persona\Public\PersonaDelegates.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Editor\AnimationEditor\Public\IAnimationEditor.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Editor\Kismet\Public\WorkflowOrientedApp/WorkflowCentricApplication.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Editor\Persona\Public\IHasPersonaToolkit.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Editor\UnrealEd\Classes\Factories/FbxImportUI.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Editor\UnrealEd\Classes\Factories/ImportSettings.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\UnrealEd\FbxImportUI.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Editor\UnrealEd\Classes\Animation/DebugSkelMeshComponent.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\UnrealEd\DebugSkelMeshComponent.generated.h
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/VRM4U/Source/VRM4ULoader/Private/VrmConvertMetadata.cpp
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4ULoader\Public\VrmConvertMetadata.h
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/VRM4U/Source/VRM4ULoader/Private/VrmConvertModel.cpp
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4ULoader\Public\VrmConvertModel.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4ULoader\Public\VrmSkeleton.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\TimeManagement\Public\CommonFrameRates.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\Animation/AnimBlueprint.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\AnimBlueprint.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Async/ParallelFor.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\Misc/Fork.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Editor\UnrealEd\Public\Kismet2/KismetEditorUtilities.h
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/VRM4U/Source/VRM4ULoader/Private/VrmConvertMorphTarget.cpp
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4ULoader\Public\VrmConvertMorphTarget.h
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/VRM4U/Source/VRM4ULoader/Private/VrmConvertPose.cpp
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4ULoader\Public\VrmConvertRig.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\Animation/SkeletalMeshActor.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\Matinee/MatineeAnimInterface.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\MatineeAnimInterface.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\SkeletalMeshActor.generated.h
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/VRM4U/Source/VRM4ULoader/Private/VrmConvertRig.cpp
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/VRM4U/Source/VRM4ULoader/Private/VrmConvertTexture.cpp
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4ULoader\Public\VrmConvertTexture.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\Materials/MaterialExpressionTextureSampleParameter2D.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\MaterialExpressionTextureSampleParameter2D.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\Engine/SubsurfaceProfile.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\SubsurfaceProfile.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\Materials/MaterialInstanceConstant.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\Materials/MaterialInstance.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\Materials/MaterialInstanceBasePropertyOverrides.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\MaterialInstanceBasePropertyOverrides.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\MaterialInstance.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\MaterialInstanceConstant.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Editor\UnrealEd\Public\Factories.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Editor\UnrealEd\Classes\Factories/TextureFactory.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\UnrealEd\TextureFactory.generated.h
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/VRM4U/Source/VRM4ULoader/Private/VrmJson.cpp
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson/schema.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\pointer.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\uri.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\internal/itoa.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\stringbuffer.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\stream.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\error/en.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\internal/regex.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\ThirdParty\rapidjson\include\rapidjson\internal\../stream.h
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/VRM4U/Source/VRM4ULoader/Private/VrmLoaderComponent.cpp
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Source\VRM4ULoader\Public\VrmLoaderComponent.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\VRM4U\Intermediate\Build\Win64\UE4Editor\Inc\VRM4ULoader\VrmLoaderComponent.generated.h
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/VRM4U/Source/VRM4ULoader/Private/VrmLoaderUtil.cpp
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/VRM4U/Source/VRM4ULoader/Private/VrmSkeletalMesh.cpp
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/VRM4U/Source/VRM4ULoader/Private/VrmSkeleton.cpp

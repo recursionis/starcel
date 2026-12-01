@@ -11,7 +11,7 @@ public class Starcel9 : ModuleRules
         {
             "Core", "CoreUObject", "Engine", "InputCore",
             "HeadMountedDisplay", "SlateCore", "Slate", //, "Text3D"
-            "PakFile", "RenderCore"
+            "PakFile", "RenderCore", "RHI"
         });
 
         //if (Target.Type == TargetType.Server)

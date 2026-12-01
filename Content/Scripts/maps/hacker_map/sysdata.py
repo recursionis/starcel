@@ -1,7 +1,7 @@
 """
 sysdata.py — live system data for HackerMap (the sysmon, in numbers).
 
-Launches Scripts/sysinfo_worker.py in --json mode with an external Python
+Launches Scripts/system_tools/sysinfo_worker.py in --json mode with an external Python
 (same interpreter discovery as actors/pyactor_sysmon.py — never
 sys.executable, which inside UE is the editor) and reads its snapshot file
 twice a second. Keeps ring buffers for the graphs:
@@ -31,7 +31,7 @@ _DATA_DIR = Path(os.environ.get('APPDATA', str(Path.home()))) / 'sysinfo'
 JSON_PATH = _DATA_DIR / 'hackermap_sysdata.json'
 _PID_FILE = _DATA_DIR / 'sysmon_json_worker.pid'
 _SCRIPTS = Path(__file__).resolve().parent.parent.parent
-_WORKER = _SCRIPTS / 'sysinfo_worker.py'
+_WORKER = _SCRIPTS / 'system_tools' / 'sysinfo_worker.py'
 
 
 def _find_python():

@@ -35,7 +35,7 @@ from unreal_engine.classes import (
 )
 from unreal_engine.enums import EComponentMobility, EPixelFormat
 from unreal_engine_tools import pil_image_to_texture, get_world, find_component, load_blueprint_class
-from icon_to_image import extract_icon, get_folder_icons
+from system_tools.icon_to_image import extract_icon, get_folder_icons
 
 # Helpers
 
@@ -189,24 +189,11 @@ def spawn_pyactor(python_module, python_class,
 
 
 def _exec_console(cmd):
-    """Run a console command via the player controller."""
-    # Try world.get_player_controller first (standard UEP path)
+    """Run a console command. (PlayerController.ConsoleCommand is not a
+    UFUNCTION, so it can't be called from Python.)"""
     try:
-        pc = _get_world().get_player_controller(0)
-        pc.ConsoleCommand(cmd)
-        return
-    except Exception:
-        pass
-    # Fallback: iterate world actors and find a PlayerController
-    try:
-        from unreal_engine.classes import PlayerController
-        for actor in _get_world().all_actors():
-            try:
-                if actor.is_a(PlayerController):
-                    actor.ConsoleCommand(cmd)
-                    return
-            except Exception:
-                continue
+        from unreal_engine.classes import KismetSystemLibrary
+        KismetSystemLibrary.ExecuteConsoleCommand(_get_world(), cmd)
     except Exception as e:
         ue.log_warning(f'_exec_console: failed to run "{cmd}": {e}')
 
@@ -447,11 +434,13 @@ def spawn_image(path, location=None, rotation=None, scale=None,
 
 def spawn_video(video_path, location=None, rotation=None, scale=None,
                      material_path='/Game/Movies/M_VideoTexture_Video',
-                     media_player_path='/Game/Movies/MP_VideoTexture'):
+                     media_player_path='/Game/Movies/MP_VideoTexture',
+                     autoplay=True):
     """
     Spawn a thin cube with M_VideoTexture_Video applied directly, and call
     OpenUrl on the MediaPlayer so the material's existing MediaTexture →
-    MediaPlayer wiring plays the given video file.
+    MediaPlayer wiring plays the given video file. With autoplay=False the
+    file is opened but not started.
     """
     from unreal_engine.classes import MediaPlayer, FileMediaSource
 
@@ -488,9 +477,11 @@ def spawn_video(video_path, location=None, rotation=None, scale=None,
     try:
         mp = ue.load_object(MediaPlayer, media_player_path)
         media_source = ue.new_object(FileMediaSource)
-        media_source.set_property('FilePath', {'FilePath': os.path.abspath(video_path)})
+        media_source.call_function('SetFilePath', os.path.abspath(video_path))
+        mp.PlayOnOpen = autoplay
         mp.call_function('OpenSource', media_source)
-        mp.call_function('Play')
+        if autoplay:
+            mp.call_function('Play')
     except Exception as e:
         ue.log_warning(f'spawn_video: media setup failed: {e}')
     return actor
@@ -908,7 +899,8 @@ def spawn_gltf_runtime(path, location=None, rotation=None, scale=None,
                        path_relative_to_content=False,
                        allow_animations=True,
                        allow_cameras=True,
-                       allow_lights=True):
+                       allow_lights=True,
+                       collision=False):
     """
     Spawn a glTF/glb file at runtime via the glTFRuntime plugin.
 
@@ -921,6 +913,8 @@ def spawn_gltf_runtime(path, location=None, rotation=None, scale=None,
     *path*: filesystem path. Absolute is used as-is; relative is resolved
     relative to cwd unless *path_relative_to_content* is True, in which case
     the plugin resolves it under the project Content directory.
+
+    *collision*: make the static meshes solid, in their exact shape.
 
     Asset is ExposeOnSpawn on AglTFRuntimeAssetActor and BeginPlay walks the
     scenes/nodes to build the component hierarchy — so it must land before
@@ -967,9 +961,18 @@ def spawn_gltf_runtime(path, location=None, rotation=None, scale=None,
     loc = location if location is not None else FVector(0, 0, 0)
     rot = rotation if rotation is not None else FRotator(0, 0, 0)
 
+    extra = {}
+    if collision:
+        from unreal_engine.structs import glTFRuntimeStaticMeshConfig
+        config = glTFRuntimeStaticMeshConfig()
+        config.bBuildComplexCollision = True
+        config.CollisionComplexity = 3      # CTF_UseComplexAsSimple
+        extra['StaticMeshConfig'] = config
+
     actor = world.actor_spawn(
         glTFRuntimeAssetActor, loc, rot,
         Asset=asset,
+        **extra,
         bAllowNodeAnimations=allow_animations,
         bAllowSkeletalAnimations=allow_animations,
         bAllowPoseAnimations=allow_animations,
@@ -1011,8 +1014,9 @@ def spawn_primitive(primitive_type, location=None, rotation=None, scale=None):
         return None
     actor = world.actor_spawn(StaticMeshActor)
     smc = actor.StaticMeshComponent
-    smc.SetStaticMesh(ue.load_object(StaticMesh, mesh_path))
+    # Movable first: Unreal ignores SetStaticMesh on a static component in play
     smc.Mobility = EComponentMobility.Movable
+    smc.SetStaticMesh(ue.load_object(StaticMesh, mesh_path))
     _set_transform(actor, location, rotation, scale)
     return actor
 
@@ -1175,10 +1179,10 @@ def spawn_camera(location=None, rotation=None,
             cam.CurrentAperture = cfg['aperture']
 
             try:
-                cam.FilmbackSettings.SensorWidth = cfg['sensor_width']
-                cam.FilmbackSettings.SensorHeight = cfg['sensor_width'] * 9.0 / 16.0
+                cam.Filmback.SensorWidth = cfg['sensor_width']
+                cam.Filmback.SensorHeight = cfg['sensor_width'] * 9.0 / 16.0
             except Exception:
-                pass  # FilmbackSettings struct may vary by UE version
+                pass
 
             try:
                 cam.FocusSettings.ManualFocusDistance = cfg['focus_distance']
@@ -1324,8 +1328,8 @@ def spawn_camera_pawn(location=None, rotation=None,
         cam.CurrentAperture = cfg['aperture']
 
         try:
-            cam.FilmbackSettings.SensorWidth = cfg['sensor_width']
-            cam.FilmbackSettings.SensorHeight = cfg['sensor_width'] * 9.0 / 16.0
+            cam.Filmback.SensorWidth = cfg['sensor_width']
+            cam.Filmback.SensorHeight = cfg['sensor_width'] * 9.0 / 16.0
         except Exception:
             pass
 
@@ -1439,6 +1443,8 @@ def spawn_earth(location=None, rotation=None, scale=FVector(0.00001, 0.00001, 0.
     actor
     """
     world = _get_world()
+    if scale is None:
+        scale = FVector(0.00001, 0.00001, 0.00001)
 
     resolved_id = asset_id
     if resolved_id is None:
@@ -1476,13 +1482,14 @@ def spawn_earth(location=None, rotation=None, scale=FVector(0.00001, 0.00001, 0.
 # TODO: use instanced static meshes for the gridlines, add the holes in the block cheese
 def spawn_table(table, location=None, world_location=None,
                 orientation='wall_table', render_gridlines=True,
-                render_text=True, cell_spacing=100.0, auto_size=True):
+                render_text=True, cell_spacing=100.0, auto_size=True,
+                editable=True):
     """
     Render an nd_table.Table as Text3D actors in the world.
 
     Parameters
     ----------
-    table           : nd_table.ndtable.Table
+    table           : nd_table.ndtable.Table, or the file of a saved one
     location        : FVector | None  (world origin; alias for world_location)
     orientation     : 'wall_table' | 'ground_table'
     render_gridlines: bool
@@ -1492,12 +1499,17 @@ def spawn_table(table, location=None, world_location=None,
                              extents after a Text3D edit (via
                              ``renderer.recompute_layout()``); when False
                              the table keeps its current cell sizes.
+    editable        : bool   click a cell to type in it, Ctrl+Enter to run it
+                             (results land in ``cell_actor.cell_data``).
 
     Returns
     -------
     UnrealTableRenderer instance  (holds .cell_actors, .gridline_actors)
     """
-    from nd_table.unreal_integration import UnrealTableRenderer
+    from ue_math.nd_table.unreal_integration import UnrealTableRenderer
+    if isinstance(table, str):
+        from ue_math.nd_table.ndtable import Table
+        table = Table.load(table)
     loc = world_location or location or FVector(0, 0, 0)
     renderer = UnrealTableRenderer(
         world=_get_world(),
@@ -1505,6 +1517,7 @@ def spawn_table(table, location=None, world_location=None,
         orientation_preset=orientation,
         text_mode='3d',
         auto_size=auto_size,
+        editable=editable,
     )
     renderer.render_table(table, world_location=loc,
                           render_gridlines=render_gridlines,
@@ -1517,12 +1530,14 @@ def spawn_table(table, location=None, world_location=None,
 def spawn_table_actor(table=None, location=None, rotation=None,
                       orientation='wall_table', cell_spacing=100.0,
                       render_gridlines=True, render_text=True,
-                      enable_resize=True, auto_size=True, name=None):
+                      enable_resize=True, auto_size=True, name=None,
+                      editable=True):
     """
     Spawn a PyActorTable that owns an UnrealTableRenderer and ticks its
     gridline-resize controller every frame — no Main.tick forwarding.
 
-    If *table* is supplied it is rendered immediately. Otherwise call
+    If *table* (a Table, or the file of a saved one) is supplied it is
+    rendered immediately. Otherwise call
     ``actor.get_py_proxy().set_table(t)`` once the Table is ready.
 
     Returns the PyActor. Access the underlying renderer via
@@ -1544,7 +1559,10 @@ def spawn_table_actor(table=None, location=None, rotation=None,
             proxy.render_text = render_text
             proxy.enable_resize = enable_resize
             proxy.auto_size = auto_size
-            if table is not None:
+            proxy.editable = editable
+            if isinstance(table, str):
+                proxy.load(table)
+            elif table is not None:
                 proxy.set_table(table)
     except Exception as e:
         ue.log_warning(f'spawn_table_actor: configure failed: {e}')
@@ -1560,32 +1578,31 @@ def spawn_nd_table(location=None, rotation=None, scale=None,
 
     Wraps ``nd_table.test_nd_table_grid``.  Mirrors spawn_icon-style
     inputs for consistency (location/rotation/scale ignored beyond
-    *location* — the grid lays itself out internally; the renderer is
+    *location* — the grid lays itself out internally; the renderers are
     returned so callers can post-transform if needed).
 
     Parameters
     ----------
     location    : FVector  — base location for the grid (default (0, 0, 700))
-    source_path : str      — optional path attached to the renderer for
+    source_path : str      — optional path attached to the renderers for
                              downstream identification.
 
     Returns
     -------
-    UnrealTableRenderer (holds .cell_actors, .gridline_actors)
+    list of UnrealTableRenderer, one per table (each holds .cell_actors,
+    .gridline_actors)
     """
-    from nd_table import test_nd_table_grid
+    from ue_math.nd_table import test_nd_table_grid
 
     if location is None:
         location = FVector(0, 0, 700)
 
-    renderer = test_nd_table_grid(base_location=location)
+    renderers = test_nd_table_grid(base_location=location)
 
-    if renderer is not None and source_path is not None:
-        try:
+    if source_path is not None:
+        for renderer in renderers:
             renderer.source_path = source_path
-        except Exception:
-            pass
-    return renderer
+    return renderers
 
 
 # spawn_text3d — Text3D actor (BP_Cell) with arbitrary text
@@ -1859,6 +1876,65 @@ def spawn_focused_text3d_executor(text='', distance=400.0, focus_delay=0.1):
     return parent
 
 
+# spawn_latex — Text3D executor that typesets its text as LaTeX, in solid 3D
+
+def spawn_latex(source='', location=None, rotation=None, scale=None, size=None,
+                depth=None, color=None, anchor='bottom', edit=False,
+                source_path=None, name=None):
+    r"""
+    Show LaTeX as solid 3D characters. Click them to edit the source below them,
+    Ctrl+Enter or Escape when done. Doesn't need LaTeX installed, see
+    ue_math/latex.
+
+    source    math: r'\frac{a}{b}', r'a &= b \\ c &= d', environments, or text
+              with math in it: r'Let $x>0$. Then $$x^2>0$$'
+    size      UU per em (default: about like Text3D's text)
+    depth     UU from front to back (default: 0.18 em)
+    color     linear RGB (default: black, like Text3D's text); also \color{..} and \textcolor{..}{..} in the source
+    anchor    what is at *location*: 'bottom' the lower left corner, 'baseline'
+              the left end of the first baseline, 'center' the middle. The
+              viewer looks along +X
+    edit      start editing at once
+
+    Returns the BP_PyActorEmpty parent (Text3D child at ``.text3d_actor``);
+    actor.get_py_proxy() has set_source(), source, errors, edit() and finish().
+    """
+    parent = spawn_text3d_pyactor(
+        'actors.pyactor_latex', 'PyActorLatex', text=source, location=location,
+        rotation=rotation, scale=scale, source_path=source_path,
+        name=name or 'LaTeX')
+    if parent is None or getattr(parent, 'text3d_actor', None) is None:
+        ue.log_warning('spawn_latex: no Text3D child spawned')
+        return parent
+    try:
+        proxy = parent.get_py_proxy()
+        proxy.setup(source, size, depth, color, anchor, FTransform(
+            location or FVector(0, 0, 0), rotation or FRotator(0, 0, 0),
+            scale or FVector(1, 1, 1)))
+        if edit:
+            proxy.edit()
+    except Exception as e:
+        ue.log_warning(f'spawn_latex: {e!r}')
+        parent.text3d_actor.actor_destroy()
+        parent.actor_destroy()
+        return None
+    return parent
+
+
+def spawn_focused_latex(source='', distance=400.0):
+    """spawn_latex() in front of the player camera, ready for typing."""
+    location, rotation = FVector(0, 0, 200), FRotator(0, 0, 0)
+    try:
+        pcm = _get_world().get_player_controller(0).PlayerCameraManager
+        cam_rot = pcm.GetCameraRotation()
+        location = (pcm.GetCameraLocation()
+                    + KismetMathLibrary.GetForwardVector(cam_rot) * distance)
+        rotation.yaw = cam_rot.yaw
+    except Exception as e:
+        ue.log_warning(f'spawn_focused_latex: camera lookup failed ({e})')
+    return spawn_latex(source, location, rotation, edit=True)
+
+
 # spawn_focused_shell_executor — Text3D command line (Enter runs it as a shell
 # command) placed at a given spot and focused for typing
 
@@ -1943,7 +2019,7 @@ def spawn_desktop_icons(location=None, desktop_path=None, spacing=150,
                         max_icons=50):
     """
     Scan a folder (default: Windows Desktop) for files, extract their Windows
-    shell icons via icon_to_image, and spawn a grid of BP_Icon actors.
+    shell icons via system_tools.icon_to_image, and spawn a grid of BP_Icon actors.
 
     Parameters
     ----------
@@ -1957,7 +2033,7 @@ def spawn_desktop_icons(location=None, desktop_path=None, spacing=150,
     list of spawned icon actors
     """
     import math
-    from icon_to_image import get_folder_icons
+    from system_tools.icon_to_image import get_folder_icons
 
     loc = location or FVector(0, 0, 0)
     folder = desktop_path or os.path.join(os.path.expanduser('~'), 'Desktop')
@@ -2000,7 +2076,7 @@ def spawn_system_monitor(location=None, rotation=None, scale=None,
     The Python component updates its text every 2 seconds automatically.
 
     Requires:
-      - sysinfo.py in Scripts/
+      - sysinfo.py in Scripts/system_tools/
       - activity_tracker.py daemon running (optional; gracefully skipped)
     """
     actor = spawn_pyactor(
@@ -2024,7 +2100,8 @@ def spawn_system_monitor(location=None, rotation=None, scale=None,
 def spawn_camera_actor(location=None, rotation=None,
                        camera_type='normal', name=None):
     """
-    Spawn a camera PyActor with CineCameraComponent.
+    Spawn a camera PyActor: a cube that, when clicked, replaces the drone's
+    first-person camera with this camera_type (click again to undo).
 
     camera_type options:
       'normal'        Standard 35mm full-frame
@@ -2046,19 +2123,10 @@ def spawn_camera_actor(location=None, rotation=None,
         components=[
             dict(class_name='CineCameraComponent',
                  name='CineCameraComponent', root=True),
-            # Invisible sphere handles cursor traces. Drone_Sphere_parent has
-            # no PhysicsAsset, so a SkeletalMeshComponent alone wouldn't
-            # register clicks via line trace.
+            # The cube to click: puts this camera on the drone.
             dict(class_name='StaticMeshComponent',
                  name='ClickProxy',
-                 mesh='/Engine/BasicShapes/Sphere.Sphere',
-                 hidden_in_game=True),
-            # Drone_Sphere_parent: visible drone, inherits the actor rotation
-            # so it faces the camera's shoot direction.
-            dict(class_name='SkeletalMeshComponent',
-                 name='DroneMesh',
-                 skeletal_mesh='/Game/Blueprints/Assets/DroneCharacter/'
-                               'Drone_Sphere_parent.Drone_Sphere_parent'),
+                 mesh='/Engine/BasicShapes/Cube.Cube'),
         ],
         name=name if name else f'Camera_{camera_type}')
     if actor is None:
@@ -2083,7 +2151,7 @@ def spawn_file_explorer(location=None, rotation=None,
 
     Requires:
       - Everything (Voidtools) running in background
-      - Everything64.dll next to everything/everything_api.py
+      - Everything64.dll next to system_search/everything_api.py
       - BP_Icon at /Game/Blueprints/Assets/BP_Icon.BP_Icon
     """
     if name is None:
@@ -2109,7 +2177,7 @@ def spawn_file_explorer(location=None, rotation=None,
 
 def spawn_plot(function_expr='sin(x)+cos(y)',
                plot_type='surface',
-               mesh_mode='triangles',
+               mesh_mode='mesh_section',
                orientation='ground_table',
                resolution=32,
                x_range=(-3.14159, 3.14159),
@@ -2119,7 +2187,10 @@ def spawn_plot(function_expr='sin(x)+cos(y)',
                show_grid=True,
                location=None,
                rotation=None,
-               name=None):
+               name=None,
+               colormap='viridis',
+               color_function=None,
+               curve_mode='tube'):
     """
     Spawn a PyActorPlotter dynamically and render *function_expr* as a 3D plot.
     No Blueprint placeholder required — uses BP_PyActorEmpty via spawn_pyactor.
@@ -2135,9 +2206,11 @@ def spawn_plot(function_expr='sin(x)+cos(y)',
         'contour'   — contour lines
         'wireframe' — wireframe mesh
     mesh_mode : str
-        'triangles'    — per-triangle tilted Plane actors (default)
+        'mesh_section' — one ProceduralMeshComponent section (default)
+        'triangles'    — per-triangle tilted Plane actors
         'spheres'      — sphere at each vertex
         'sphere_lines' — spheres + cylinder edges
+        'glb'          — one glTFRuntime actor
     orientation : str
         'ground_table' — horizontal, z rises up  (default)
         'wall_table'   — vertical panel, y down
@@ -2154,6 +2227,13 @@ def spawn_plot(function_expr='sin(x)+cos(y)',
         World transform.
     name : str
         Optional editor label. Defaults to ``Plot_<function_expr>``.
+    colormap : str
+        Colours for 'surface' and 'heatmap'; see ue_math_color.COLORMAPS.
+    color_function : str | callable
+        Colour by this f(x, y, z) instead of by height, e.g. 'atan2(y,x)'.
+    curve_mode : str
+        'tube' (default) or 'spline', the lines of 'contour' and 'wireframe' as
+        SplineComponents with SplineMeshComponents.
 
     Returns
     -------
@@ -2177,6 +2257,7 @@ def spawn_plot(function_expr='sin(x)+cos(y)',
             proxy.function_expr = function_expr
             proxy.plot_type = plot_type
             proxy.mesh_mode = mesh_mode
+            proxy.curve_mode = curve_mode
             proxy.orientation = orientation
             proxy.resolution = resolution
             proxy.x_range = x_range
@@ -2184,10 +2265,96 @@ def spawn_plot(function_expr='sin(x)+cos(y)',
             proxy.z_range = z_range
             proxy.units_per_uu = units_per_uu
             proxy.show_grid = show_grid
+            proxy.colormap = colormap
+            proxy.color_function = color_function
             proxy.render()
     except Exception as e:
         ue.log_warning(f'spawn_plot: could not configure PyActorPlotter: {e}')
 
+    return actor
+
+
+# spawn_zoom_plot — dynamic PyActor hosting pyactor_zoom_plot.PyActorZoomPlot
+
+def spawn_zoom_plot(location=None, orientation='wall_graph', size=300.0,
+                    x_range=(-2.2, 0.8), y_range=(-1.5, 1.5), colormap=None,
+                    pixels=1024, name='ZoomPlot'):
+    """
+    Spawn a Mandelbrot set to point at and scroll. It is computed on the GPU;
+    see actors/pyactor_zoom_plot.py.
+
+    location    centre of the frame
+    orientation 'wall_graph' or 'ground_table'
+    size        width of the frame in UU
+    x_range / y_range   what it shows first; also give the frame its shape
+    colormap    name or list of '#rrggbb', see ue_math_color
+    pixels      resolution of the images, along both sides
+
+    Returns the actor | None. Its proxy has zoom_at, reset_view, set_colormap.
+    """
+    from actors.pyactor_zoom_plot import ORIENTATIONS, PLANE
+    if orientation not in ORIENTATIONS:
+        raise ValueError(f"unknown orientation '{orientation}'. "
+                         f"Use one of: {', '.join(ORIENTATIONS)}")
+    aspect = (y_range[1] - y_range[0]) / (x_range[1] - x_range[0])
+    w = size / PLANE
+    actor = spawn_pyactor(
+        'actors.pyactor_zoom_plot', 'PyActorZoomPlot', location=location,
+        rotation=FRotator(*ORIENTATIONS[orientation]),
+        scale=FVector(w, w * aspect, 1.0), name=name,
+        components=[{'class_name': 'StaticMeshComponent', 'name': 'Plane',
+                     'mesh': '/Engine/BasicShapes/Plane.Plane', 'root': True}])
+    if actor is None:
+        return None
+    try:
+        proxy = actor.get_py_proxy()
+        proxy.x_range, proxy.y_range, proxy.pixels = x_range, y_range, pixels
+        if colormap is not None:
+            proxy.colormap = colormap
+        proxy.setup()
+    except Exception as e:
+        ue.log_warning(f'spawn_zoom_plot: {e} (materials missing? run '
+                       'ue_math.build_zoom_materials.build() in the editor)')
+        actor.actor_destroy()
+        return None
+    return actor
+
+
+# spawn_manim — a manim scene as geometry in the world
+
+def spawn_manim(scene=None, path=None, code=None, location=None,
+                uu=40.0, fps=30, autoplay=False, panel=True, name=None):
+    """
+    Show a manim (manimgl) scene; click the sphere at its lower left to play,
+    pause and resume it. It is recorded by a Python process in the background
+    the first time (see ue_math/manim_render) and cached in Saved/Manim.
+
+    scene     class name. Without path or code: one of
+              ue_math/manim_render/examples.py. With them it may be None, for
+              the last Scene in the file.
+    path      .py file with the scene
+    code      its source instead, e.g. from a Text3D code cell:
+                  spawn_manim(code='from manimlib import *\\n'
+                                   'class A(Scene):\\n'
+                                   '    def construct(self):\\n'
+                                   '        self.play(ShowCreation(Circle()))')
+    location  centre of manim's frame; the viewer looks along +X
+    uu        size of a manim unit (the frame is 14.2 x 8 of them)
+    autoplay  start without a click
+    panel     dark rectangle behind the scene
+
+    Returns the actor; actor.get_py_proxy().player has click() and state.
+    """
+    actor = spawn_pyactor('actors.pyactor_manim', 'PyActorManim', location=location,
+                          name=name if name else f'Manim_{scene or "scene"}')
+    if actor is None:
+        return None
+    try:
+        actor.get_py_proxy().setup(scene, path, code, uu, fps, autoplay, panel)
+    except Exception as e:
+        ue.log_warning(f'spawn_manim: {e!r}')
+        actor.actor_destroy()
+        return None
     return actor
 
 
@@ -2279,6 +2446,7 @@ NDTABLE_KEYWORDS = {'nd_table_grid', 'ndtablegrid', 'nd_grid'}
 PYACTOR_KEYWORDS = {'pyactor', 'py_actor', 'pyactorempty'}
 FILE_EXPLORER_KEYWORDS = {'file_explorer', 'fileexplorer', 'explorer', 'files'}
 SHELL_KEYWORDS = {'shell', 'terminal', 'shell_executor'}
+LATEX_KEYWORDS = {'latex', 'tex', 'formula', 'equation'}
 
 def spawn_icon(pil_image, location=None, rotation=None, scale=None,
                material_path='/Game/Materials/M_Icon.M_Icon',
@@ -2412,7 +2580,7 @@ def spawn_icon_from_path(path, location=None, rotation=None, scale=None,
     source_path      : str|None  override what gets attached as
                                  ``actor.source_path`` (defaults to *path*).
     """
-    from icon_to_image import extract_icon
+    from system_tools.icon_to_image import extract_icon
     info = extract_icon(path, preview=True, return_info=True)
     actor = spawn_icon(info["image"],
                        location=location, rotation=rotation, scale=scale,
@@ -2439,6 +2607,7 @@ VIDEO_EXTS = {'.mp4', '.avi', '.mov', '.mkv', '.wmv', '.webm', '.flv',
 SOUND_EXTS = {'.wav', '.mp3', '.ogg', '.flac', '.aif', '.aiff'}
 OBJ_EXTS = {'.fbx', '.obj', '.dae', '.collada', '.3ds', '.ply', '.stl',
                '.gltf', '.glb', '.blend', '.dxf', '.x3d', '.wrl', '.off'}
+TABLE_EXTS = ('.zarr', '.zarr.zip')
 PRIMITIVE_NAMES = {'cube', 'sphere', 'cylinder', 'cone', 'plane'}
 CAMERA_KEYWORDS = {'camera', 'cam', 'cine', 'cinecamera'}
 CAMERA_PAWN_KEYWORDS = {'camera_pawn', 'campawn', 'flycam', 'flycamera',
@@ -2462,6 +2631,8 @@ def _detect_type(path_or_name):
     if lower in PLOT_KEYWORDS:    return 'plot'
     if lower in FILE_EXPLORER_KEYWORDS: return 'file_explorer'
     if lower in SHELL_KEYWORDS:   return 'shell'
+    if lower in LATEX_KEYWORDS:   return 'latex'
+    if lower.endswith(TABLE_EXTS): return 'table'
     ext = os.path.splitext(lower)[1]
     if ext in IMAGE_EXTS:         return 'image'
     if ext in VIDEO_EXTS:         return 'video'
@@ -2486,7 +2657,7 @@ def spawn(
     pitch=1.0,
     start_time=0.0,
     as_sound_actor=False,
-    # Image / Video material
+    # Image / Video material (param_name is for images only)
     material_path=None,
     param_name='Texture',
     # Video
@@ -2585,7 +2756,6 @@ def spawn(
     Returns
     -------
     actor
-    (actor, media_player, media_texture)  for video
     None                                  for immediate sound playback
     """
     detected = type if type else _detect_type(path_or_type)
@@ -2605,7 +2775,7 @@ def spawn(
         return spawn_image(path_or_type, location, rotation, scale, **kw)
 
     elif detected == 'video':
-        kw = {'param_name': param_name, 'autoplay': autoplay}
+        kw = {'autoplay': autoplay}
         if material_path: kw['material_path'] = material_path
         return spawn_video(path_or_type, location, rotation, scale, **kw)
 
@@ -2668,6 +2838,13 @@ def spawn(
         )
 
     elif detected == 'table':
+        if table_data is None and path_or_type.lower().endswith(TABLE_EXTS):
+            return spawn_table_actor(path_or_type, location=location,
+                                     rotation=rotation,
+                                     orientation=orientation,
+                                     render_gridlines=render_gridlines,
+                                     render_text=render_text,
+                                     cell_spacing=cell_spacing)
         if table_data is None:
             ue.log_warning('spawn: type="table" requires table_data= parameter.')
             return None
@@ -2689,6 +2866,10 @@ def spawn(
     elif detected == 'shell':
         return spawn_focused_shell_executor(location=location, rotation=rotation,
                                             scale=scale)
+
+    elif detected == 'latex':
+        return spawn_latex(text, location, rotation, scale,
+                           source_path=source_path, name=name)
 
     elif detected == 'desktop':
         return spawn_desktop_icons(location, desktop_path=desktop_path,

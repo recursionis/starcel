@@ -1,9 +1,9 @@
 import unreal_engine as ue
 from unreal_engine import FVector, FRotator, FTransform
-from unreal_engine.classes import MaterialInterface, Texture, Texture2D, TextureCube, Blueprint
+from unreal_engine.classes import StaticMeshComponent, MaterialInterface, Texture, Texture2D, TextureCube, Blueprint
 from unreal_engine.enums import EPixelFormat, EComponentMobility
 import os, itertools, time, json
-import windowtool
+from system_tools import windowtool
 from PIL import Image
 import numpy as np
 from pathlib import Path
@@ -867,15 +867,12 @@ def apply_text3d_material(
         ue.log_warning(f"apply_text3d_material: material not found: {material_path}")
         return None
 
-    # Text3DComponent is a USceneComponent, not a UPrimitiveComponent — it
-    # doesn't expose create_material_instance_dynamic. Skip the MID when no
-    # params are requested (raw material works fine on the per-slot setters);
-    # otherwise build a MID via UMaterialInstanceDynamic.Create.
+    # The MID is only needed for params; the raw material works fine on the
+    # per-slot setters.
     mid = None
     if params:
         try:
-            from unreal_engine.classes import MaterialInstanceDynamic
-            mid = MaterialInstanceDynamic.Create(mat, actor)
+            mid = text3d.create_material_instance_dynamic(mat)
         except Exception as e:
             ue.log_warning(
                 f"apply_text3d_material: MID creation failed ({e}); "
@@ -987,23 +984,44 @@ def apply_text3d_material(
 _wt_lib_instance = None
 
 def _wt_call(func_name, *args):
-    """Invoke a UFUNCTION on UWindowTransparencyLibrary via UEP.
-    Lazy-resolves and caches a transient instance. Returns True on success.
-    Logs and swallows errors so callers don't have to wrap."""
+    """Call a static UFUNCTION of UWindowTransparencyBPFunctionLibrary and
+    return its result. Returns False if it can't be called."""
     global _wt_lib_instance
     try:
         if _wt_lib_instance is None:
-            cls = ue.find_class("WindowTransparencyLibrary")
-            if cls is None:
-                ue.log_warning(f'_wt_call({func_name}): WindowTransparencyLibrary not found — plugin loaded & compiled?')
-                return False
-            _wt_lib_instance = ue.new_object(cls)
-        _wt_lib_instance.call_function(func_name, *args)
-        return True
+            _wt_lib_instance = ue.new_object(ue.find_class("WindowTransparencyBPFunctionLibrary"))
+        return _wt_lib_instance.call_function(func_name, *args)
     except Exception as e:
         ue.log_warning(f'_wt_call({func_name}) failed: {e}')
         _wt_lib_instance = None  # bust cache if instance went stale
         return False
+
+
+def toggle_window_transparency(keep_border=False):
+    """Switch the game window between transparent (desktop shows wherever
+    nothing is rendered) and the previous background. Only works in a
+    standalone game or packaged build; in PIE it logs a warning."""
+    if _wt_call("IsWindowTransparencyEnabled"):
+        _wt_call("DisableWindowTransparency")
+        change_background(*_background_before_transparent)
+        ue.log("Window transparency: OFF")
+    elif _wt_call("EnableWindowTransparency", keep_border):
+        change_background("transparent")  # hides the sky, which would cover the desktop
+        ue.log("Window transparency: ON")
+    else:
+        ue.log_warning("Window transparency: could not be enabled, see LogWindowTransparency above")
+
+
+# (background, path) to go back to when leaving "transparent"
+_background_before_transparent = ("sky", "file://")
+
+
+def _set_meshes_hidden(actor, hidden):
+    """Hide only an actor's meshes, so that its lights stay on."""
+    if actor is None:
+        return
+    for mesh in actor.get_components_by_type(StaticMeshComponent):
+        mesh.SetHiddenInGame(hidden)
 
 
 def reset_backgrounds():
@@ -1071,7 +1089,8 @@ def reset_backgrounds():
 
     # sky_light.set_property("bLowerHemisphereIsSolidColor", False)
     # sky_light.set_property("LowerHemisphereColor", (0,0,0,1))
-    _wt_call("DisableChromaKeyTransparency")
+    _set_meshes_hidden(sky_sun_time, False)
+    _wt_call("DisableWindowTransparency")
 
 
 def change_background(background="white", path="file://"):
@@ -1140,7 +1159,11 @@ def change_background(background="white", path="file://"):
 
     # sky_light.set_property("bLowerHemisphereIsSolidColor", False)
     # sky_light.set_property("LowerHemisphereColor", (0,0,0,1))
-    _wt_call("DisableChromaKeyTransparency")
+    _set_meshes_hidden(sky_sun_time, False)
+    if background != "transparent":
+        global _background_before_transparent
+        _background_before_transparent = (background, path)
+        _wt_call("DisableWindowTransparency")
 
     # TODO: Add transparency and green screen defaults https://github.com/historia-Inc/WindowTransparency https://www.fab.com/listings/a967c271-f440-4bc2-93f8-3699122f0f7b https://forums.unrealengine.com/t/transparent-window/123446
     modes = ["white", "black", "white_no_bloom", "white_less_emissive", "stars", "sky", "sky_no_time", "custom_material", "image", "video", "transparent"]
@@ -1251,43 +1274,16 @@ def change_background(background="white", path="file://"):
             else:
                 ue.log_warning("video mode requires working path")
         elif background == "transparent":
-            # mat = ue.load_object(MaterialInterface, "/Game/Materials/M_SkyBoxWhiteForManualExposure")
-            # find_component(sky_white, "").set_material(0, mat)
-            # sky_sun_time.ManuallySetSunPosition = True
-            # sky_sun_time.SetActorHiddenInGame(False)
-            # sky_white.SetActorHiddenInGame(False)
-            # apply_material(
-            #     actor_name="SM_SkySphere_2",
-            #     material_path="/Game/Materials/M_Color.M_Color",
-            #     params={
-            #         "Color": (0,1,0,1),
-            #         "Emissive Multiplier": 1.0,
-            #     }
-            # )
-            # M_SkyBoxGreen isn't cooked into the packaged build (only modes that
-            # ship by default pull their materials into the cook). Use M_SkyBox
-            # — same shader used by "black" / "image" — and parameterize it green.
-            # Pass the already-resolved `sky` actor (SM_SkySphere_2) directly; the
-            # fuzzy "SM_SkySphere" lookup hits 3 candidates and may target wrong one.
-            apply_material(
-                actor=sky,
-                material_path="/Game/Materials/M_SkyBox.M_SkyBox",
-                params={
-                    "Color": (0, 1, 0, 1),
-                    "Emissive Multiplier": 1.0,
-                }
-            )
-            pp_novignette.set_property("bEnabled", True)
-            # Also kill bloom — its bleed shifts edge-of-green pixels off the
-            # chroma key, leaving an opaque halo around objects.
-            pp_nobloom.set_property("bEnabled", True)
-            # Punch every RGB(0,255,0) pixel through to the desktop via the
-            # plugin's WS_EX_LAYERED + LWA_COLORKEY path. bKeepBorder=True
-            # leaves the caption bar so you can still drag the window.
-            _wt_call("EnableChromaKeyTransparency", 0, 255, 0, True)
+            # The reset above hid every sky and fog actor. Bring BP_SkySphere
+            # back for its sun, but without the sky mesh: anything rendered
+            # covers the desktop.
             sky_sun_time.ManuallySetSunPosition = True
             sky_sun_time.SetActorHiddenInGame(False)
-            sky.SetActorHiddenInGame(False)
+            _set_meshes_hidden(sky_sun_time, True)
+            pp_novignette.set_property("bEnabled", True)
+            pp_nobloom.set_property("bEnabled", True)
+            if not _wt_call("IsWindowTransparencyEnabled"):
+                _wt_call("EnableWindowTransparency", True)
 
     else:
         print("mode not found")
@@ -1312,9 +1308,11 @@ def rotate_background():
 
 def rebuild_generated_modules():
     from input_devices import generate_input_bindings_doc, generate_keyboard_guide_image
+    from gen_cell_stub import gen_cell_stub
     libraries_to_build = [ # languages.py self builds
         os.path.join(os.path.abspath(ue.get_content_dir()), "Scripts", "unreal_engine", "gen_autocomplete_stub.py"),
         os.path.join(os.path.abspath(ue.get_content_dir()), "Scripts", "gen_cli.py"),
+        gen_cell_stub,  # Scripts/ue_math/nd_table/cell_names.pyi
         generate_input_bindings_doc,
         generate_keyboard_guide_image,  # Scripts/keyboard_guide_razerblade152019.png
     ]

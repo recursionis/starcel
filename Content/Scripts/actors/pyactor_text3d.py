@@ -1,8 +1,11 @@
+import sys
+
 import unreal_engine as ue
 from unreal_engine import FVector, FRotator, FTransform
 from unreal_engine.enums import ECollisionChannel, EInputEvent
 from unreal_engine_tools import find_component, get_world
 from actors.pyactor_global_click import PyActorGlobalClick
+from ue_math.nd_table.layer_letters import VK_TO_LAYER_LETTER
 
 # Python component: click + hover + typing for any actor with a Text3DComponent
 #
@@ -936,13 +939,13 @@ class PyActorText3D:
 
     @property
     def focused(self):
-        return PyActorGlobalClick._focused_actor is self.uobject
+        return PyActorGlobalClick.get_focused_actor() is self.uobject
 
     @focused.setter
     def focused(self, value):
         if value:
             PyActorText3D._set_focused_actor(self.uobject)
-        elif PyActorGlobalClick._focused_actor is self.uobject:
+        elif PyActorGlobalClick.get_focused_actor() is self.uobject:
             PyActorText3D._set_focused_actor(None)
 
     # Override point
@@ -999,9 +1002,9 @@ class PyActorText3D:
             cls._cursor_pyactor = None
         if not alive(cls._global_actor):
             cls._global_actor = None
-        fa = PyActorGlobalClick._focused_actor
+        fa = PyActorGlobalClick.get_focused_actor()
         if fa is not None and not alive(fa):
-            PyActorGlobalClick._focused_actor = None
+            PyActorGlobalClick.forget_focused_actor()
             cls._string_idx = 0
             cls._anchor = 0
 
@@ -1102,8 +1105,10 @@ class PyActorText3D:
         renderer = cls._watched_renderer.get(prev_actor)
         if renderer is None:
             return
-        if not getattr(renderer, 'auto_size', True):
-            return
+        try:
+            renderer.sync_cell_code(prev_actor)
+        except Exception as e:
+            ue.log_warning(f'PyActorText3D: sync_cell_code failed: {e}')
         try:
             renderer.recompute_layout()
         except Exception as e:
@@ -1870,6 +1875,25 @@ class PyActorText3D:
         cls._update_highlight()
 
     @classmethod
+    def focus_at_end(cls, actor):
+        """Focus *actor* with the caret after its text."""
+        t3d = actor.get_actor_component(cls.TEXT_COMPONENT_NAME)
+        text = str(t3d.Text or '') if t3d is not None else ''
+        cls._set_focused_actor(actor)
+        cls._string_idx = cls._anchor = len(text)
+        cls._hide_highlights()
+        if not cls.show_cursor_at(actor, cls._string_idx_to_glyph(text, len(text)),
+                                  string_idx=len(text), text=text):
+            # Empty text has no glyphs: where the first one will be (text
+            # hangs down from the actor's location).
+            proxy = cls._get_or_spawn_cursor(actor)
+            if proxy is not None:
+                loc = actor.get_actor_location()
+                proxy.move_to(FVector(loc.x, loc.y + 4.0, loc.z - 40.0),
+                              FVector(0.01, 0.04, 0.5),
+                              actor.get_actor_rotation())
+
+    @classmethod
     def _cycle_focus(cls, direction=1):
         """Ctrl+Tab — move focus to the next (or previous) registered actor."""
         if not cls._watched:
@@ -2014,7 +2038,12 @@ class PyActorText3D:
         alt = cls._alt_down()
         win = cls._win_down()
 
-        # Notepad parity: Alt+key (Alt+Tab/Enter/F4/Backspace) and Win+key
+        # Alt+letter types the layer letter: Alt+A -> 𝒜 (see nd_table.layer_letters).
+        if alt and not ctrl and not win and vk in VK_TO_LAYER_LETTER:
+            cls._handle_typed_char(VK_TO_LAYER_LETTER[vk])
+            return
+
+        # Notepad parity: other Alt+key (Alt+Tab/Enter/F4/Backspace) and Win+key
         # are never text input.  AltGr on European layouts reports
         # Alt+Ctrl together AND produces characters through ToUnicode, so
         # the `not ctrl` clause keeps that path open.
@@ -2030,6 +2059,14 @@ class PyActorText3D:
                 cls._cut(); return
             if vk == 0x56:    # V
                 cls._paste(); return
+            if vk == 0x53:    # S  (save the table this cell belongs to)
+                renderer = cls._watched_renderer.get(cls._get_focused())
+                if renderer is not None:
+                    try:
+                        renderer.save()
+                    except Exception as e:
+                        ue.log_warning(f'PyActorText3D: table not saved: {e}')
+                return
             if vk == 0x09:    # Tab
                 cls._cycle_focus(-1 if shift else +1); return
             actor = cls._get_focused()
@@ -2077,7 +2114,15 @@ class PyActorText3D:
             # too, every run would append a blank line to the focused code
             # (and a mid-text caret would corrupt it). Let the executor
             # consume both chords.
-            if ctrl or shift:
+            # Cells without an executor are run by their renderer.
+            if ctrl:
+                actor = cls._get_focused()
+                renderer = cls._watched_renderer.get(actor)
+                if (renderer is not None
+                        and getattr(actor, 'text3d_executor', None) is None):
+                    renderer.run_cell(actor)
+                return
+            if shift:
                 return
             cls._handle_typed_char('\n'); return
         if vk == 0x09:        # VK_TAB
@@ -2296,6 +2341,13 @@ class PyActorText3D:
                 cls._drag_to(actor, hit)
             return
 
+        # Dragging a table's gridline isn't a click on the text behind it.
+        table_resize = sys.modules.get('ue_math.nd_table.resize_controller')
+        if table_resize is not None and table_resize.mouse_on_gridline():
+            cls._click_count = 0
+            cls._unfocus()
+            return
+
         hit = cls._trace_under_cursor()
         hit_actor = hit.actor if hit is not None else None
         matched = None
@@ -2332,6 +2384,15 @@ class PyActorText3D:
                 hit, matched = rh, rh.actor
         if matched is None:
             cls._click_count = 0
+            # The cube in an empty table cell: type there.
+            empty = getattr(hit_actor, 'empty_cell', None)
+            if empty is not None:
+                renderer, index = empty
+                try:
+                    if renderer.edit_empty_cell(index) is not None:
+                        return
+                except Exception as e:
+                    ue.log_warning(f'PyActorText3D: empty cell: {e!r}')
             cls._unfocus()
             return
 

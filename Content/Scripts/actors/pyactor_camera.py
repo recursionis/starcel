@@ -1,5 +1,6 @@
 import unreal_engine as ue
 from unreal_engine import FVector, FRotator
+from unreal_engine.classes import KismetSystemLibrary
 from unreal_engine_tools import find_component
 from click_helpers import setup_player_controller, is_mouse_down, cursor_hit_actor
 
@@ -29,8 +30,10 @@ from click_helpers import setup_player_controller, is_mouse_down, cursor_hit_act
 #   enable_panini(d, s, screen_percentage)  — enable via console commands
 #   disable_panini()                        — restore defaults
 #
-# View transfer:
-#   transfer_to_player()   — make this camera the active view target
+# Use on the drone (click to toggle):
+#   equip()     — replace the drone's first-person camera with this one
+#   unequip()   — give the drone its own first-person camera back
+# The player keeps possessing and flying the drone; this actor stays put.
 
 # Import CAMERA_PRESETS and _exec_console from ue_spawn (single source of truth)
 try:
@@ -65,7 +68,9 @@ class PyActorCamera:
     """
     Full camera control PyActor component.
     Applies preset lens/DOF settings from ue_spawn.CAMERA_PRESETS and
-    provides runtime methods for projection, Panini, and view transfer.
+    provides runtime methods for projection, Panini, and for replacing the
+    drone's first-person camera. The actor's own CineCameraComponent holds
+    the settings; equip() copies them to a camera on the drone.
     """
 
     PROXY_SCALE = 0.3
@@ -74,13 +79,13 @@ class PyActorCamera:
         self.player_controller = setup_player_controller(self.uobject)
         self._cam = None
         self._click_proxy = None
-        self._drone_mesh = None
         self._proxy_configured = False
         self._cam_configured = False
         self._current_type = 'normal'
         self._was_mouse_down = False
-        self._is_active_view = False
-        self._previous_view_target = None
+        self._drone = None       # PyPawnDrone whose camera this replaces
+        self._drone_cam = None   # the CineCameraComponent on it
+        self._panini = None      # (d, s, screen_percentage) or None
         # Camera setup is deferred to first tick: the CineCameraComponent
         # (added via spawn_pyactor's components=[...]) and the camera_type
         # attribute (set by spawn_camera_actor after spawn returns) are not
@@ -146,16 +151,20 @@ class PyActorCamera:
             ue.log_warning(f'PyActorCamera: CurrentFocalLength: {e}')
 
         try:
-            self._cam.CurrentAperture = cfg.get('aperture', 5.6)
+            aperture = cfg.get('aperture', 5.6)
+            lens = self._cam.LensSettings   # apertures are clamped to this
+            lens.MinFStop = min(lens.MinFStop, aperture)
+            self._cam.CurrentAperture = aperture
         except Exception as e:
             ue.log_warning(f'PyActorCamera: CurrentAperture: {e}')
 
         try:
             sw = cfg.get('sensor_width', 36.0)
-            self._cam.FilmbackSettings.SensorWidth = sw
-            self._cam.FilmbackSettings.SensorHeight = sw * 9.0 / 16.0
+            # Not FilmbackSettings: deprecated, 4.27 ignores it.
+            self._cam.Filmback.SensorWidth = sw
+            self._cam.Filmback.SensorHeight = sw * 9.0 / 16.0
         except Exception as e:
-            ue.log_warning(f'PyActorCamera: FilmbackSettings: {e}')
+            ue.log_warning(f'PyActorCamera: Filmback: {e}')
 
         try:
             self._cam.FocusSettings.ManualFocusDistance = cfg.get('focus_distance', 1000.0)
@@ -168,7 +177,8 @@ class PyActorCamera:
         except Exception:
             pass
 
-        # Handle Panini from preset
+        # Panini affects the whole viewport, so it is only switched on while
+        # the drone is looking through this camera (see equip).
         if cfg.get('panini', False):
             self.enable_panini(
                 d=cfg.get('panini_d', 0.5),
@@ -193,6 +203,8 @@ class PyActorCamera:
         proj_int = _PROJ_ORTHOGRAPHIC if mode == 'orthographic' else _PROJ_PERSPECTIVE
         try:
             self._cam.SetProjectionMode(proj_int)
+            if self.is_equipped:
+                self._copy_settings(self._drone_cam)
             ue.log(f'PyActorCamera: projection = {mode}')
         except Exception as e:
             ue.log_warning(f'PyActorCamera.set_projection({mode}): {e}')
@@ -200,109 +212,116 @@ class PyActorCamera:
     # Panini projection
 
     def enable_panini(self, d=0.5, s=0.05, screen_percentage=150):
-        """Enable Panini projection via console commands (affects entire viewport)."""
-        _exec_console(f'r.Upscale.Panini.D {d}')
-        _exec_console(f'r.Upscale.Panini.S {s}')
-        _exec_console(f'r.ScreenPercentage {screen_percentage}')
-        ue.log(f'PyActorCamera: Panini ON (D={d} S={s} ScreenPercentage={screen_percentage})')
+        """Panini for this camera, applied while the drone looks through it
+        (console commands, so it affects the entire viewport)."""
+        self._panini = (d, s, screen_percentage)
+        if self._drone is not None:
+            self._apply_panini(True)
 
     def disable_panini(self):
-        """Disable Panini projection and restore native screen percentage."""
-        _exec_console('r.Upscale.Panini.D 0')
-        _exec_console('r.Upscale.Panini.S 0')
-        _exec_console('r.ScreenPercentage 100')
+        if self._drone is not None:
+            self._apply_panini(False)
+        self._panini = None
 
-    # View transfer
-
-    def transfer_to_player(self, blend_time=0.0):
-        """
-        Make this camera the active view target for player 0.
-        blend_time=0.0 is instant; pass a positive value for a smooth transition.
-        """
-        self._enter_view(blend_time=blend_time)
-
-    def _enter_view(self, blend_time=0.2):
-        pc = self.player_controller or self.uobject.get_player_controller()
-        if pc is None:
+    def _apply_panini(self, on):
+        """Switch the viewport to this camera's Panini settings, or back to
+        none at native screen percentage. Cameras without Panini leave the
+        viewport alone."""
+        if self._panini is None:
             return
+        d, s, pct = self._panini if on else (0, 0, 100)
+        _exec_console(f'r.Upscale.Panini.D {d}')
+        _exec_console(f'r.Upscale.Panini.S {s}')
+        _exec_console(f'r.ScreenPercentage {pct}')
+
+    # Replacing the drone's first-person camera
+
+    def _find_drone(self):
+        """The PyPawnDrone the player is flying, or None (e.g. stickman)."""
         try:
-            self._previous_view_target = pc.get_view_target()
+            py = self.player_controller.get_pawn().get_py_proxy()
         except Exception:
-            try:
-                self._previous_view_target = pc.GetViewTarget()
-            except Exception:
-                self._previous_view_target = None
-        try:
-            pc.SetViewTargetWithBlend(self.uobject, blend_time)
-            self._is_active_view = True
-            self._set_proxy_visible(False)
-            ue.log(f'PyActorCamera: entered view {self.uobject.get_name()}')
-        except Exception as e:
-            ue.log_warning(f'PyActorCamera._enter_view: {e}')
+            return None
+        return py if hasattr(py, 'equip_camera') else None
 
-    def _leave_view(self, blend_time=0.2):
-        pc = self.player_controller or self.uobject.get_player_controller()
-        if pc is None:
-            return
-        target = self._previous_view_target
-        if target is None:
-            try:
-                target = pc.get_pawn()
-            except Exception:
-                target = None
-        if target is None:
-            ue.log_warning('PyActorCamera._leave_view: no previous target')
+    @property
+    def is_equipped(self):
+        return self._drone is not None
+
+    def equip(self):
+        """Replace the drone's first-person camera with this one."""
+        drone = self._find_drone()
+        if drone is None or self._cam is None:
+            ue.log_warning('PyActorCamera.equip: not flying a drone, or no camera')
             return
         try:
-            pc.SetViewTargetWithBlend(target, blend_time)
-            self._is_active_view = False
-            self._set_proxy_visible(True)
-            ue.log('PyActorCamera: left view')
+            cam = drone.equip_camera(self)
+            if cam is None:
+                return
+            self._drone, self._drone_cam = drone, cam
+            self._copy_settings(cam)
+            self._apply_panini(True)
+            ue.log(f'PyActorCamera: {self.uobject.get_name()} '
+                   f'({self._current_type}) is now the drone camera')
         except Exception as e:
-            ue.log_warning(f'PyActorCamera._leave_view: {e}')
+            ue.log_warning(f'PyActorCamera.equip: {e}')
 
-    def toggle_view(self):
-        if self._is_active_view:
-            self._leave_view()
+    def unequip(self):
+        """Give the drone its own first-person camera back."""
+        if self._drone is not None:
+            self._drone.unequip_camera()
+
+    def toggle_equip(self):
+        if self.is_equipped:
+            self.unequip()
         else:
-            self._enter_view()
+            self.equip()
+
+    def _copy_settings(self, cam):
+        """Copy this camera's settings to *cam* on the drone. Plain setattr
+        on a drone component is off limits (see PyPawnDrone.equip_camera);
+        writing the fields of a struct in place is fine."""
+        src = self._cam
+        for struct, fields in (
+                ('Filmback', ('SensorWidth', 'SensorHeight')),
+                ('LensSettings', ('MinFStop',)),
+                ('FocusSettings', ('FocusMethod', 'ManualFocusDistance'))):
+            to, frm = getattr(cam, struct), getattr(src, struct)
+            for field in fields:
+                setattr(to, field, getattr(frm, field))
+        KismetSystemLibrary.SetFloatPropertyByName(
+            cam, 'CurrentAperture', src.CurrentAperture)
+        cam.SetCurrentFocalLength(src.CurrentFocalLength)   # updates the FOV
+        cam.SetProjectionMode(src.ProjectionMode)
+
+    def on_unequipped(self):
+        """Called by the drone: its camera was restored or replaced."""
+        self._apply_panini(False)
+        self._drone = self._drone_cam = None
+
+    def on_drone_suspended(self, suspended):
+        """Called by the drone when the player switches pawns (P)."""
+        self._apply_panini(not suspended)
+
+    def end_play(self, reason):
+        # Console variables outlive the level, and the drone may be gone.
+        try:
+            self.unequip()
+        except Exception as e:
+            ue.log_warning(f'PyActorCamera.end_play: {e}')
 
     # Click proxy
 
     def _configure_click_proxy(self):
         try:
             self._click_proxy = find_component(self.uobject, 'ClickProxy')
-        except Exception:
-            self._click_proxy = None
-        try:
-            self._drone_mesh = find_component(self.uobject, 'DroneMesh')
-        except Exception:
-            self._drone_mesh = None
-        scale_vec = FVector(self.PROXY_SCALE, self.PROXY_SCALE, self.PROXY_SCALE)
-        for comp, label in ((self._click_proxy, 'ClickProxy'),
-                            (self._drone_mesh, 'DroneMesh')):
-            if comp is None:
-                continue
-            try:
-                comp.set_relative_scale(scale_vec)
-            except Exception as e:
-                ue.log_warning(f'PyActorCamera: {label} scale failed: {e}')
+            k = self.PROXY_SCALE
+            self._click_proxy.set_relative_scale(FVector(k, k, k))
+        except Exception as e:
+            ue.log_warning(f'PyActorCamera: click cube setup failed: {e}')
         self._proxy_configured = True
 
-    def _set_proxy_visible(self, visible):
-        # Toggle the visible drone; the click proxy stays hidden either way
-        # (it's purely a collision target).
-        if self._drone_mesh is None:
-            return
-        try:
-            self._drone_mesh.SetVisibility(bool(visible))
-        except Exception:
-            try:
-                self._drone_mesh.SetHiddenInGame(not visible)
-            except Exception as e:
-                ue.log_warning(f'PyActorCamera: visibility toggle failed: {e}')
-
-    # Tick — click-to-toggle possession
+    # Tick — click to equip, click the same one again to unequip
 
     def tick(self, dt):
         if not self._cam_configured:
@@ -312,12 +331,9 @@ class PyActorCamera:
 
         mouse_down = is_mouse_down(self.player_controller)
         if mouse_down and not self._was_mouse_down:
-            if self._is_active_view:
-                self._leave_view()
-            else:
-                hit = cursor_hit_actor(self.uobject, self.player_controller)
-                if hit is not None and hit == self.uobject:
-                    self._enter_view()
+            hit = cursor_hit_actor(self.uobject, self.player_controller)
+            if hit is not None and hit == self.uobject:
+                self.toggle_equip()
         self._was_mouse_down = mouse_down
 
     # Convenience accessors
@@ -335,6 +351,8 @@ class PyActorCamera:
             return
         try:
             self._cam.CurrentFocalLength = float(mm)
+            if self.is_equipped:
+                self._copy_settings(self._drone_cam)
         except Exception as e:
             ue.log_warning(f'PyActorCamera.set_focal_length: {e}')
 
@@ -343,6 +361,8 @@ class PyActorCamera:
             return
         try:
             self._cam.CurrentAperture = float(f_stop)
+            if self.is_equipped:
+                self._copy_settings(self._drone_cam)
         except Exception as e:
             ue.log_warning(f'PyActorCamera.set_aperture: {e}')
 
@@ -351,5 +371,7 @@ class PyActorCamera:
             return
         try:
             self._cam.FocusSettings.ManualFocusDistance = float(ue_units)
+            if self.is_equipped:
+                self._copy_settings(self._drone_cam)
         except Exception as e:
             ue.log_warning(f'PyActorCamera.set_focus_distance: {e}')

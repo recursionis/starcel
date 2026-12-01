@@ -2,7 +2,9 @@
 
 #include "Text3DEngineSubsystem.h"
 #include "Containers/Ticker.h"
+#include "HAL/PlatformMisc.h"
 #include "Misc/FileHelper.h"
+#include "Misc/Paths.h"
 #include "Engine/Font.h"
 #include "Engine/Engine.h"
 #include "Engine/StaticMesh.h"
@@ -124,6 +126,8 @@ FCachedFontData::FCachedFontData()
 	CacheCounter = MakeShared<int32>(0);
 	Font = nullptr;
 	FreeTypeFace = nullptr;
+	FallbackFace = nullptr;
+	bFallbackLoaded = false;
 }
 
 FCachedFontData::~FCachedFontData()
@@ -140,6 +144,14 @@ void FCachedFontData::ClearFreeTypeFace()
 		FreeTypeFace = nullptr;
 		Data.Reset();
 	}
+
+	if (FallbackFace)
+	{
+		FT_Done_Face(FallbackFace);
+		FallbackFace = nullptr;
+	}
+	FallbackData.Reset();
+	bFallbackLoaded = false;
 }
 
 void FCachedFontData::LoadFreeTypeFace()
@@ -224,7 +236,7 @@ UStaticMesh* FCachedFontData::GetGlyphMesh(uint32 GlyphIndex, bool bOutline, flo
 
 	FMeshCreator MeshCreator;
 	TSharedContourNode Root = GetGlyphContours(GlyphIndex);
-	if (Root->Children.Num() == 0)
+	if (!Root.IsValid() || Root->Children.Num() == 0)
 	{
 		return nullptr;
 	}
@@ -247,6 +259,31 @@ FT_Face FCachedFontData::GetFreeTypeFace()
 	return FreeTypeFace;
 }
 
+FT_Face FCachedFontData::GetFallbackFace()
+{
+	if (!bFallbackLoaded)
+	{
+		bFallbackLoaded = true;
+#if PLATFORM_WINDOWS
+		const FString FontPath = FPaths::Combine(FPlatformMisc::GetEnvironmentVariable(TEXT("WINDIR")), TEXT("Fonts"), TEXT("seguisym.ttf"));
+		if (FFileHelper::LoadFileToArray(FallbackData, *FontPath) && FallbackData.Num() > 0)
+		{
+			if (FT_New_Memory_Face(FText3DModule::GetFreeTypeLibrary(), FallbackData.GetData(), FallbackData.Num(), 0, &FallbackFace) == 0)
+			{
+				FT_Set_Char_Size(FallbackFace, FontSize, FontSize, 96, 96);
+				FT_Set_Pixel_Sizes(FallbackFace, FontSize, FontSize);
+			}
+			else
+			{
+				FallbackFace = nullptr;
+			}
+		}
+#endif
+	}
+
+	return FallbackFace;
+}
+
 const FString& FCachedFontData::GetFontName()
 {
 	return FontName;
@@ -261,12 +298,19 @@ TSharedContourNode FCachedFontData::GetGlyphContours(uint32 GlyphIndex)
 	//	return Glyphs[GlyphIndex];
 	//}
 
-	if (FT_Load_Glyph(FreeTypeFace, GlyphIndex, FT_LOAD_DEFAULT))
+	FT_Face Face = FreeTypeFace;
+	if (GlyphIndex & FallbackGlyphFlag)
+	{
+		Face = GetFallbackFace();
+		GlyphIndex &= ~FallbackGlyphFlag;
+	}
+
+	if (!Face || FT_Load_Glyph(Face, GlyphIndex, FT_LOAD_DEFAULT))
 	{
 		return nullptr;
 	}
 
-	FGlyphLoader GlyphLoader(FreeTypeFace->glyph);
+	FGlyphLoader GlyphLoader(Face->glyph);
 	TSharedContourNode Root = GlyphLoader.GetContourList();
 	//Glyphs.Add(GlyphIndex, Root);
 	return Root;

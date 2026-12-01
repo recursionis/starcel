@@ -1,3 +1,9 @@
+# IDE stub. Unreal's own unreal_engine is built in and never loads this file.
+# Outside Unreal, fail the way a missing module does: callers test ImportError.
+from typing import TYPE_CHECKING
+if not TYPE_CHECKING:
+    raise ImportError('unreal_engine is only available inside Unreal')
+
 # UE4.27 Constants Stub
 # Class Flags (CLASS_*)
 CLASS_NONE: int
@@ -1094,7 +1100,7 @@ class ESlateEnums(object):
 
     EUserInterfaceActionType.CollapsedButton = "<unreal_engine.ESlateEnums object at 0x0000011B5C40EC50>" # DATA
 
-    EUserInterfaceActionType.None = "<unreal_engine.ESlateEnums object at 0x0000011B5C40EBB0>" # DATA
+    # EUserInterfaceActionType.None = "<unreal_engine.ESlateEnums object at 0x0000011B5C40EBB0>" # DATA
 
     EUserInterfaceActionType.RadioButton = "<unreal_engine.ESlateEnums object at 0x0000011B5C40EC10>" # DATA
 

@@ -4,7 +4,10 @@ fast-autocomplete
 fast-autocomplete[levenshtein]
 numba
 kingdon
+manimgl==1.6.1
 matplotlib
+fonttools
+mapbox_earcut>=2
 scikit-image
 scikit-learn
 dill
@@ -21,6 +24,9 @@ pynput
 wmi
 GPUtil
 comtypes
+# Saved tables. zarr 3 needs Python 3.11; numcodecs 0.16 dropped zarr 2.
+zarr>=2.18,<3
+numcodecs<0.16
 #"protobuf>=3.20"
 # reals (extract the source folder v0.0.6 release from github and navigate inside it, then run python -m pip install .)
 

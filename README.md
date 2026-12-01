@@ -43,6 +43,8 @@ The default Unreal Engine map contains a PyActor which loads main.py and the cla
 
 Use `spawn_pyactor` to create an object that runs a Python class. 
 
+Use `Entity` to spawn anything else: `from entity import Entity, color`, then `Entity(model='cube', color=color.magenta, y=2, scale=(50, 1, 10), collider='box')`. `model` can be a shape, `'earth'`, `'camera'`, an image, a video or an .fbx/.obj/.glb/.gltf file. See `Content/Scripts/entity.py`.
+
 Create a Text object by double clicking Enter. Once created, you can use =py() to run any Python command. 
 
 The state of the world is not saved in main.py or elsewhere, you will need to make changes there directly or copy your changes from the world elsewhere to save. This will be changed in the future.
@@ -155,7 +157,7 @@ It is not recommended to control any elements in Starcel with a 2D UI. You can b
 
 
 ## UE5 and Python upgrade? 
-You can use the included interop.py(untested) to help run newer Python versions with this version, but it will be slow and you will have to add workarounds for using functions like begin_play and tick. You will need to have both versions of Python installed. The latest edition of Starcel is written in Python 3.9 and Unreal Engine 4.27.2. This likely will not change for a while as Python's C++ bindings have been deprecated and changed in Python 3.10. This could take a month or few to upgrade. An [Unreal Engine 5 upgrade of the UnrealEnginePython plugin](https://github.com/20tab/UnrealEnginePython/pull/880) will require header, module, and api changes. This could take a month to upgrade. If you plan on working on this, you can message me for some info that could help you begin. 
+You can use the included system_tools/interop.py(untested) to help run newer Python versions with this version, but it will be slow and you will have to add workarounds for using functions like begin_play and tick. You will need to have both versions of Python installed. The latest edition of Starcel is written in Python 3.9 and Unreal Engine 4.27.2. This likely will not change for a while as Python's C++ bindings have been deprecated and changed in Python 3.10. This could take a month or few to upgrade. An [Unreal Engine 5 upgrade of the UnrealEnginePython plugin](https://github.com/20tab/UnrealEnginePython/pull/880) will require header, module, and api changes. This could take a month to upgrade. If you plan on working on this, you can message me for some info that could help you begin. 
 
 
 ## What happened to the last Starcel and its features? 

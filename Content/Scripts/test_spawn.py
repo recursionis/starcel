@@ -26,10 +26,17 @@ Default Y spans (full-suite layout — see ``_TEST_Y_SPAN``):
   desktop_icons_cylinder 1000  (D=600, H=1500 cylinder cloud, 20 icons)
   icon            800
   exe_icon        800
-  nd_table       4000  (2D 10x10 through 7D)
-  plot           2700  (4 plots, stride 600, half-width offset 260)
+  nd_table       6600  (2D through 6D grid)
+  nd_table_text  4500  (tabs/newlines/long text, 5 tables along X)
+  nd_table_spread 8000 (the 6 spread_engine.py examples)
+  plot           4500  (7 plots, stride 600, half-width offset 260)
+  math_examples  7500  (all ue_math_examples.py tests, 10-column grid in X/Y)
+  swaptube       5400  (swaptube ports, ue_math_examples.py)
+  manim          3000  (manim scenes, click the spheres; manim_render/examples.py)
+  ga_graph       3600  (ganja.js examples in ga_graph.py)
+  latex          2000  (formulas as solid 3D characters, click to edit)
   file_explorer  3500  (21 rows × 120 cell_spacing)
-  3d             2000  (drag row/col/slice gridlines)
+  3d             2000  (drag row/col/layer gridlines)
   3d_object       800  (Duck.glb → GLTFImporter plugin → spawn StaticMeshActor)
   glb_object_runtime 800 (Duck.glb → glTFRuntime plugin → AglTFRuntimeAssetActor)
   text3d_pyactor 1000  (BP_PyActorEmpty + BP_Cell child via spawn_text3d_pyactor)
@@ -55,6 +62,7 @@ result entry as ``results[name]['elapsed']``.
 Prerequisites summary printed to log at start of test_spawn_all().
 """
 
+import math
 import os
 import sys
 import time
@@ -323,7 +331,7 @@ def _check_prerequisites():
 def _check_everything_dll():
     candidates = [
         'Everything64.dll',
-        os.path.join(os.path.dirname(os.path.abspath(__file__)), 'everything', 'Everything64.dll'),
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), 'system_search', 'Everything64.dll'),
         r'C:\Program Files\Everything\Everything64.dll',
         r'C:\Program Files (x86)\Everything\Everything64.dll',
     ]
@@ -364,10 +372,11 @@ def _check_ffmpeg():
 # holding long file paths) they don't bleed into the next band.
 _TEST_Y_SPAN = {
     'test_primitives':     1500,   # 5 shapes × 200 stride (0..800) + ~100 actor + buffer
+    'test_zoom_plot':       700,   # one 300 UU frame at +300
     'test_image':          1000,   # 2 spawns at 0 and +400 (image planes are Y-thin)
     'test_video':          1000,   # 1 spawn at +400
     'test_sound':           800,   # 2 spheres at 0 and +200
-    'test_cameras':        4500,   # 8 presets × 500 (0..3500) + drone mesh + buffer
+    'test_cameras':        4500,   # 8 presets × 500 (0..3500) + cube + buffer
     'test_earth':          1500,   # 2 presets × 500 (earths scaled to ~1 UU)
     'test_system_monitor': 2800,   # multi-line Text3D — long stat lines extend far +Y
     'test_table':          1800,   # basic 3-row at 0 + formula 8-row at +400 (~1200 actual)
@@ -375,7 +384,15 @@ _TEST_Y_SPAN = {
     'test_desktop_icons_cylinder': 1000,  # D=600 cylinder centered at base_y+350 → Y in [+50,+650]
     'test_icon':            800,   # single sphere
     'test_exe_icon':        800,   # single sphere
-    'test_plot':           2700,   # 4 plots × 600 stride (each plot ~502 UU wide)
+    'test_nd_table':       6600,   # 5 rows by measured size, ~5900
+    'test_nd_table_text':  4500,   # widest of the 5 tables ~3300
+    'test_nd_table_spread': 8000,  # 6 spreads, 300..7530
+    'test_plot':           4500,   # 7 plots × 600 stride (each plot ~502 UU wide)
+    'test_math_examples':  7500,   # 10 × 600 grid + a wide row (see _MATH_WIDE_Y)
+    'test_swaptube':       5400,   # 9 plots × 600 stride, each 400 wide
+    'test_manim':          3000,   # 4 columns × 700 stride, each 570 wide + its sphere
+    'test_latex':          2000,   # 2 columns x 1000
+    'test_ga_graph':       3600,   # 5 graphs, 600 stride, first one centered at +300
     'test_file_explorer':  3500,   # 21 rows × 120 cell_spacing = 2520 actual
     'test_3d_table_resize': 2000,  # 3x3x3 cells (~300) + axis labels can extend past 1000
     'test_3d_table_5x5x5': 2600,   # 5 × 400 UU cells (~2000) + axis labels
@@ -620,7 +637,9 @@ def test_sound(base_y=0):
 
 
 def test_cameras(base_y=0):
-    """Spawn each camera preset along Y. Click the proxy cube to possess."""
+    """Spawn each camera preset along Y. Click a cube to replace the drone's
+    first-person camera with it (you keep flying the drone); click the same
+    one again to get the drone's own camera back."""
     from ue_spawn import spawn_camera_actor, CAMERA_PRESETS
     results = {}
     for i, preset_name in enumerate(CAMERA_PRESETS):
@@ -682,7 +701,7 @@ def test_table(base_y=0):
     renderer = None
     t0 = time.monotonic()
     try:
-        from nd_table.ndtable import Table
+        from ue_math.nd_table.ndtable import Table
         t = Table(shape=(3, 4))
         t[(0, 0)] = 'Name';    t[(0, 1)] = 'Size';    t[(0, 2)] = 'Date';    t[(0, 3)] = 'Type'
         t[(1, 0)] = 'file.py'; t[(1, 1)] = '10 KB';   t[(1, 2)] = '2024-01'; t[(1, 3)] = '.py'
@@ -701,7 +720,7 @@ def test_table(base_y=0):
     adv_renderer = None
     t0 = time.monotonic()
     try:
-        from nd_table.ndtable import Table
+        from ue_math.nd_table.ndtable import Table
         adv = Table(shape=(8, 28), lazy_eval=True)  # 8 rows, 28 cols (A..AB)
 
         # Headers in row 0
@@ -833,7 +852,7 @@ def test_desktop_icons_cylinder(base_y=0):
         cloud fits inside the test's allocated Y band [base_y, base_y+1000]
         and Z stays clear of the ground.
     """
-    from icon_to_image import get_folder_icons
+    from system_tools.icon_to_image import get_folder_icons
     from ue_spawn import spawn_icon
 
     DIAMETER = 600.0
@@ -956,28 +975,117 @@ def test_file_explorer(base_y=0):
                    elapsed=time.monotonic() - t0)
 
 
+def test_nd_table(base_y=0):
+    """Spawn the comprehensive nD table grid (2D through 6D, including
+    negative indices, tabs/newlines and callable cells)."""
+    from ue_spawn import spawn_nd_table
+    renderers = []
+    t0 = time.monotonic()
+    try:
+        renderers = spawn_nd_table(location=FVector(0, base_y, 700))
+    except Exception as e:
+        _log_exception('nd_table', e)
+    ok = bool(renderers) and all(r.cell_actors and r.gridline_actors
+                                 for r in renderers)
+    overlaps = 0
+    boxes = [r.get_bounds() for r in renderers] if ok else []
+    for i, (lo, hi) in enumerate(boxes):
+        for lo2, hi2 in boxes[:i]:
+            overlaps += (lo.x < hi2.x and lo2.x < hi.x and
+                         lo.y < hi2.y and lo2.y < hi.y and
+                         lo.z < hi2.z and lo2.z < hi.z)
+    n_cells = sum(len(r.cell_actors) for r in renderers)
+    n_lines = sum(len(r.gridline_actors) for r in renderers)
+    errors = []     # cells showing #ERROR
+    for r in renderers:
+        for idx in r._last_table.cells:
+            try:
+                r._last_table[idx]
+            except Exception as e:
+                errors.append(f'{r._last_table.ndim}D cell {idx}: {e}')
+    return _result('nd_table', renderers if ok and not overlaps and not errors else None,
+                   extra='; '.join(errors + [
+                       f'{len(renderers)} tables, {n_cells} cells, '
+                       f'{n_lines} gridlines, {overlaps} overlaps']),
+                   elapsed=time.monotonic() - t0)
+
+
+def test_nd_table_text(base_y=0):
+    """Spawn nd_table's text sizing example: tabs, newlines, long text."""
+    renderers = []
+    t0 = time.monotonic()
+    try:
+        from ue_math.nd_table import example_text_sizing_test
+        renderers = example_text_sizing_test(FVector(0, base_y + 200, 900))
+    except Exception as e:
+        _log_exception('nd_table_text', e)
+    ok = bool(renderers) and all(r.cell_actors for r in renderers)
+    n_cells = sum(len(r.cell_actors) for r in renderers)
+    return _result('nd_table_text', renderers if ok else None,
+                   extra=f'{len(renderers)} tables, {n_cells} cells',
+                   elapsed=time.monotonic() - t0)
+
+
+def test_nd_table_spread(base_y=0):
+    """Spawn the spread_engine examples side by side along Y.
+
+    Each copy of the table is drawn as its one filled cell. A spread's x, y are
+    drawn along +Y, +Z and scaled until no two copies overlap.
+    """
+    from ue_spawn import spawn_table
+    from ue_math.nd_table.spread_engine import spread_examples
+
+    results = {}
+    left = base_y + 300
+    for name, copies in spread_examples():
+        renderers, problems = [], []
+        t0 = time.monotonic()
+        pts = [(float(p[0]), float(p[1])) for _, p in copies]
+        nearest = min(math.hypot(a[0] - b[0], a[1] - b[1])
+                      for i, a in enumerate(pts) for b in pts[:i])
+        scale = 160.0 / nearest          # a cell is 114 x 80 UU
+        min_x, min_y = (min(p[k] for p in pts) for k in (0, 1))
+        for (table, _), (x, y) in zip(copies, pts):
+            try:
+                r = spawn_table(table, render_gridlines=False,
+                                location=FVector(0, left + (x - min_x) * scale,
+                                                 300 + (y - min_y) * scale))
+                if not r.cell_actors:
+                    problems.append('a copy spawned no cells')
+                renderers.append(r)
+            except Exception as e:
+                _log_exception(f'nd_spread_{name}', e)
+                problems.append(repr(e))
+        left += (max(p[0] for p in pts) - min_x) * scale + 400
+        results.update(_result(
+            f'nd_spread_{name}', None if problems else renderers,
+            extra='; '.join(problems) or f'{len(renderers)} copies',
+            elapsed=time.monotonic() - t0))
+    return results
+
+
 # 3D resizable table test
 # Uses spawn_table_actor so the renderer's gridline resize controller is
 # ticked by a PyActor — LMB-drag on any gridline resizes that row (axis 0),
-# column (axis 1), or slice/layer (axis 2).
+# column (axis 1), or layer (axis 2).
 
 def test_3d_table_resize(base_y=0):
-    """Spawn a 3x3x3 resizable table for trying out row/col/slice drag-resize.
+    """Spawn a 3x3x3 resizable table for trying out row/col/layer drag-resize.
 
     Hover a gridline, then LMB-drag to resize the adjacent row (axis 0),
-    column (axis 1), or slice/layer (axis 2). The cursor changes to
+    column (axis 1), or layer (axis 2). The cursor changes to
     ResizeUpDown / ResizeLeftRight / CardinalCross to indicate the axis.
     """
     from ue_spawn import spawn_table_actor
     actor = None
     t0 = time.monotonic()
     try:
-        from nd_table.ndtable import Table
+        from ue_math.nd_table.ndtable import Table
         t = Table(shape=(3, 3, 3))
         for i in range(3):
             for j in range(3):
                 for k in range(3):
-                    t[i, j, k] = f'r{i}c{j}s{k}'
+                    t[i, j, k] = f'r{i}c{j}l{k}'
         actor = spawn_table_actor(
             t,
             location=FVector(0, base_y, 500),
@@ -985,21 +1093,21 @@ def test_3d_table_resize(base_y=0):
         )
     except Exception as e:
         _log_exception('3d_table_resize', e)
-    extra = 'drag gridlines: row/col/slice resize'
+    extra = 'drag gridlines: row/col/layer resize'
     try:
         if actor is not None:
             proxy = actor.get_py_proxy()
             if proxy is not None and proxy.renderer is not None:
                 n_cells = len(proxy.renderer.cell_actors)
                 n_lines = len(proxy.renderer.gridline_actors)
-                extra = f'{n_cells} cells, {n_lines} gridlines (drag to resize row/col/slice)'
+                extra = f'{n_cells} cells, {n_lines} gridlines (drag to resize row/col/layer)'
     except Exception:
         pass
     return _result('3d_table_resize', actor, extra=extra, elapsed=time.monotonic() - t0)
 
 
 def test_3d_table_5x5x5(base_y=0):
-    """Spawn a 5x5x5 resizable table with every row/col/slice forced to
+    """Spawn a 5x5x5 resizable table with every row/col/layer forced to
     400 UU so the grid is a true cube (restored from the old
     test_text3d_click prototype). LMB-drag gridlines to resize.
     """
@@ -1009,12 +1117,12 @@ def test_3d_table_5x5x5(base_y=0):
     actor = None
     t0 = time.monotonic()
     try:
-        from nd_table.ndtable import Table
+        from ue_math.nd_table.ndtable import Table
         t = Table(shape=(GRID_N, GRID_N, GRID_N))
         for i in range(GRID_N):
             for j in range(GRID_N):
                 for k in range(GRID_N):
-                    t[(i, j, k)] = f'r{i}c{j}s{k}'
+                    t[(i, j, k)] = f'r{i}c{j}l{k}'
         t[(0, 0, 0)] = 'Col A'; t[(0, 1, 0)] = 'Col B'; t[(0, 2, 0)] = 'Col C'
         t[(1, 0, 0)] = 'Hello'; t[(1, 1, 0)] = 'World'; t[(1, 2, 0)] = '123'
         t[(2, 0, 0)] = 'Click'; t[(2, 1, 0)] = 'Me';    t[(2, 2, 0)] = '!'
@@ -1328,7 +1436,7 @@ def test_gizmo(uobject=None, input_manager=None, location=None, base_y=0):
 
 def test_plot(base_y=0):
     """
-    Four plot tests spread along Y from *base_y*. Each plot's x_range=(-π,π)
+    Seven plot tests spread along Y from *base_y*. Each plot's x_range=(-π,π)
     × units_per_uu=80 makes it ~502 UU wide, so origins are stepped by 600
     and shifted by +260 so the leftmost edge of plot 0 sits at ~base_y
     (instead of bleeding −251 UU into the previous test's band):
@@ -1336,6 +1444,13 @@ def test_plot(base_y=0):
       base_y +  860 — colormap surface, sphere_lines
       base_y + 1460 — spherical ripple sphere_lines
       base_y + 2060 — 2D tan(x) curve
+      base_y + 2660 — glb surface, colour function atan2(y,x)
+      base_y + 3260 — heatmap
+      base_y + 3860 — domain colouring of (z²-1)/(z²+1)
+
+    The surfaces, heatmap and domain plot register with
+    plot_color_controls.CONTROLS, so their colours can be changed live
+    ([ ] C Backslash, or CONTROLS.set('sin(x)*y', 'plasma')).
 
     Uses spawn_plot() — a dynamic PyActorPlotter spawned via spawn_pyactor.
     Falls back to create_plotter() directly if spawn_plot errors out.
@@ -1356,7 +1471,17 @@ def test_plot(base_y=0):
         dict(name='plot_ripple_sphere_lines', func='sin(sqrt(x**2+y**2))',
              plot_type='surface',   mesh_mode='sphere_lines', orientation='ground_table',
              location=FVector(0, base_y + PLOT_HALF_WIDTH + 2 * PLOT_STRIDE, 0)),
+        dict(name='plot_color_function', func='sin(x)+cos(y)',
+             plot_type='surface',   mesh_mode='glb',          orientation='ground_table',
+             location=FVector(0, base_y + PLOT_HALF_WIDTH + 4 * PLOT_STRIDE, 0),
+             colormap='phase', color_function='angle'),
+        dict(name='plot_heatmap',        func='sin(x)*cos(y)',
+             plot_type='heatmap',   mesh_mode='glb',          orientation='ground_table',
+             location=FVector(0, base_y + PLOT_HALF_WIDTH + 5 * PLOT_STRIDE, 0),
+             colormap='inferno'),
     ]
+
+    from ue_math.plot_color_controls import CONTROLS
 
     for v in variants:
         actor = None
@@ -1373,14 +1498,18 @@ def test_plot(base_y=0):
                 resolution = 32,
                 location = v['location'],
                 mesh_mode = v.get('mesh_mode', 'triangles'),
+                colormap = v.get('colormap', 'viridis'),
+                color_function = v.get('color_function'),
             )
+            if actor is not None:
+                CONTROLS.add(actor.get_py_proxy())
         except Exception as e:
             _log(f'  {name}: spawn_plot failed ({e}), trying direct plotter...')
 
         # fallback: create_plotter directly (debug=True shows mesh errors)
         if actor is None:
             try:
-                from ue_math_plotter import create_plotter
+                from ue_math.ue_math_plotter import create_plotter
                 p = create_plotter(
                     world = get_world(),
                     origin = v['location'],
@@ -1401,13 +1530,17 @@ def test_plot(base_y=0):
                     compile(_e, '<test>', 'eval'), {"__builtins__": {}},
                     dict(sin=math.sin, cos=math.cos, sqrt=math.sqrt,
                          pi=math.pi, e=math.e, abs=abs, x=x, y=y)))
+                cmap = v.get('colormap', 'viridis')
                 if v['plot_type'] == 'heatmap':
-                    p.heatmap(fn, resolution=32)
+                    p.heatmap(fn, resolution=32, colormap=cmap)
                 elif v['plot_type'] == 'wireframe':
                     p.wireframe(fn, resolution=32)
                 else:
-                    p.colormap_surface(fn, resolution=32)
+                    p.colormap_surface(fn, resolution=32, colormap=cmap)
                 p.show()
+                if v.get('color_function'):
+                    p.recolor(v['color_function'])
+                CONTROLS.add(p)
                 actor = p
             except Exception as e2:
                 _log(f'  {name} direct plotter also failed: {e2}')
@@ -1418,7 +1551,7 @@ def test_plot(base_y=0):
     plot_2d = None
     t0 = time.monotonic()
     try:
-        from ue_math_plotter import create_plotter
+        from ue_math.ue_math_plotter import create_plotter
 
         def _tan_safe(x):
             """Return NaN near asymptotes so the curve breaks cleanly."""
@@ -1437,17 +1570,293 @@ def test_plot(base_y=0):
             orientation = 'wall_table',
             debug = True,
         )
+        p.mesh_mode = 'glb'   # per-triangle actors would need ~90k for this curve
         p.labs(title='tan(x)', x='x', y='y')
         p.grid(True)
         p.plot(_tan_safe, n=256)
         p.show()
+        if p.render_errors:
+            raise RuntimeError('; '.join(p.render_errors))
         plot_2d = p
     except Exception as e:
         _log(f'  plot_tan_2d failed: {e}')
     results.update(_result('plot_tan_2d', plot_2d, extra='2D tan(x)',
                            elapsed=time.monotonic() - t0))
 
+    # Domain colouring: hue = arg f, lightness = |f|
+    domain = None
+    t0 = time.monotonic()
+    try:
+        from ue_math.ue_math_plotter import create_plotter
+        p = create_plotter(
+            world = get_world(),
+            origin = FVector(0, base_y + PLOT_HALF_WIDTH + 6 * PLOT_STRIDE, 250),
+            x_range = (-3.0, 3.0),
+            y_range = (-3.0, 3.0),
+            z_range = (-3.0, 3.0),
+            units_per_uu = 80.0,
+            orientation = 'wall_graph',
+        )
+        p.domain_color(lambda z: (z**2 - 1) / (z**2 + 1), resolution=256)
+        p.show()
+        if p.render_errors:
+            raise RuntimeError('; '.join(p.render_errors))
+        CONTROLS.add(p)
+        domain = p
+    except Exception as e:
+        _log(f'  plot_domain_color failed: {e}')
+    results.update(_result('plot_domain_color', domain,
+                           extra='(z^2-1)/(z^2+1)',
+                           elapsed=time.monotonic() - t0))
+
     return results
+
+
+# Math plotter examples: every test in ue_math_examples.py, spawned for real.
+# Run standalone they are offline (world=None), so create_plotter is swapped
+# for one that supplies the world, a grid slot and the batched 'glb' mesh
+# mode. The default 'triangles' mode would need ~5.4 million actors here;
+# 'glb' needs ~1,150.
+
+_MATH_UU     = 40.0    # UU per math unit: a -5..5 plot is 400 UU wide
+_MATH_STRIDE = 600     # grid cell size
+_MATH_COLS   = 10
+_MATH_WIDE_X = 3900    # row for the plots that overflow a grid cell
+_MATH_WIDE_Y = {       # fn name -> Y offset (from measured extents)
+    'test_explicit_2d': 1500,   # tan(x) reaches Y +-1462
+    'test_debug_off':   3300,   # x**2 reaches Y +1000
+    'test_spread_4d':   4700,
+    'test_spread_5d':   5700,
+    'test_ga_spread':   7100,
+}
+
+
+def test_math_examples(base_y=0):
+    """Run every ue_math_examples test in the world, one plot per grid slot.
+
+    A test passes if it raises nothing, its plotters report no render errors
+    and every plotter spawned at least one actor. Plots with coloured
+    surfaces or images register with plot_color_controls.CONTROLS.
+    """
+    from ue_math.plot_color_controls import CONTROLS
+    try:
+        import ue_math.ue_math_examples as ex
+    except (Exception, SystemExit) as e:   # it sys.exit()s on missing deps
+        _log_exception('math_examples/import', e)
+        return _result('math_examples', None, extra=f'import failed: {e!r}')
+
+    results = {}
+    world = get_world()
+    original = ex.create_plotter
+    plotters = []
+    slot = 0
+
+    def make_plotter(fn_name, args, kwargs):
+        nonlocal slot
+        if fn_name in _MATH_WIDE_Y:
+            x, y = _MATH_WIDE_X, _MATH_WIDE_Y[fn_name]
+        else:
+            x = (slot // _MATH_COLS) * _MATH_STRIDE
+            y = (slot % _MATH_COLS + 0.5) * _MATH_STRIDE
+            slot += 1
+        kwargs.update(world=world, origin=FVector(x, base_y + y, 300),
+                      units_per_uu=_MATH_UU, debug=False, advanced_debug=False)
+        p = original(*args, **kwargs)
+        p.mesh_mode = 'glb'
+        plotters.append(p)
+        return p
+
+    try:
+        for label, fn in ex.ALL_TESTS:
+            name = 'math_' + fn.__name__[len('test_'):]
+            if fn.__name__ == 'test_sympy_expressions' and not ex.SYMPY_OK:
+                results.update(_skip(name, 'sympy not installed'))
+                continue
+            if fn.__name__ == 'test_ga_with_kingdon' and not ex.KINGDON_OK:
+                results.update(_skip(name, 'kingdon not installed'))
+                continue
+
+            plotters = []
+            ex.create_plotter = (
+                lambda *a, _n=fn.__name__, **k: make_plotter(_n, a, k))
+            problems = []
+            t0 = time.monotonic()
+            try:
+                fn()
+            except Exception as e:
+                _log_exception(name, e)
+                problems.append(repr(e))
+            for p in plotters:
+                problems += p.render_errors
+                if p._paints:
+                    CONTROLS.add(p)
+                if not p.factory._spawned:
+                    problems.append('a plotter spawned no actors')
+            n_actors = sum(len(p.factory._spawned) for p in plotters)
+            results.update(_result(
+                name, None if problems else (plotters or True),
+                extra=f'{label}: ' + ('; '.join(problems) or f'{n_actors} actors'),
+                elapsed=time.monotonic() - t0))
+    finally:
+        ex.create_plotter = original
+    return results
+
+
+# ganja.js style graphs of kingdon multivectors. Most are live: drag the
+# labelled points with the mouse. Offline checks are in test_ga_graph.py.
+
+def test_ga_graph(base_y=0):
+    """Draw every ga_graph example, one per 600 UU along Y."""
+    try:
+        import ue_math.ga_graph as ex
+    except Exception as e:
+        _log_exception('ga_graph/import', e)
+        return _result('ga_graph', None, extra=f'import failed: {e!r}')
+
+    results = {}
+    for i, name in enumerate(ex.EXAMPLES):
+        g, problems = None, []
+        t0 = time.monotonic()
+        try:
+            g = ex.show(name, location=FVector(0, base_y + 300 + i * 600, 300))
+            problems = g.errors + g.warnings
+        except Exception as e:
+            _log_exception(f'ga_{name}', e)
+            problems.append(repr(e))
+        results.update(_result(
+            f'ga_{name}', None if problems else g,
+            extra='; '.join(problems) or f'{len(g.factory._spawned)} actors',
+            elapsed=time.monotonic() - t0))
+    return results
+
+
+# Examples ported from swaptube (fractals, double pendulum, surfaces). Their
+# colours can be changed live like the other plots' (plot_color_controls).
+
+def test_swaptube(base_y=0):
+    """Spawn every SWAPTUBE_EXAMPLES plot in a row along Y."""
+    from ue_math.plot_color_controls import CONTROLS
+    try:
+        from ue_math.ue_math_examples import SWAPTUBE_EXAMPLES, plotter_factory
+    except (Exception, SystemExit) as e:   # it sys.exit()s on missing deps
+        _log_exception('swaptube/import', e)
+        return _result('swaptube', None, extra=f'import failed: {e!r}')
+
+    results = {}
+    for i, (name, fn) in enumerate(SWAPTUBE_EXAMPLES):
+        origin = FVector(0, base_y + 300 + i * 600, 300)
+        problems = []
+        p = None
+        t0 = time.monotonic()
+        try:
+            p = fn(plotter_factory(get_world(), origin))
+            problems += p.render_errors
+            if not p.factory._spawned:
+                problems.append('no actors spawned')
+            if p._paints:
+                CONTROLS.add(p)
+        except Exception as e:
+            _log_exception(f'swaptube_{name}', e)
+            problems.append(repr(e))
+        results.update(_result(
+            f'swaptube_{name}', None if problems else p,
+            extra='; '.join(problems) or f'{len(p.factory._spawned)} actors',
+            elapsed=time.monotonic() - t0))
+    return results
+
+
+# Mandelbrot set on the GPU: point at it and scroll.
+# Checked in ue_math/test_zoom_render.py, offline in ue_math/test_plot_view.py.
+
+def test_zoom_plot(base_y=0):
+    from ue_spawn import spawn_zoom_plot
+    t0 = time.monotonic()
+    try:
+        actor = spawn_zoom_plot(location=FVector(0, base_y + 300, 250))
+    except Exception as e:
+        _log_exception('zoom_plot', e)
+        actor = None
+    return _result('zoom_plot', actor, elapsed=time.monotonic() - t0)
+
+
+# manim scenes, recorded by a background process and played as geometry.
+# Offline checks are in ue_math/manim_render/test_manim_render.py.
+
+def test_manim(base_y=0):
+    """Hang the manim_render examples as a wall, 4 wide and 3 high.
+
+    Click the sphere at the lower left of a scene to play it. Colours: grey
+    being recorded (the first time only), green ready, yellow playing, blue
+    paused, red failed.
+
+    Recording takes a minute or two the first time, so PASS means that the
+    scene was set up; a scene that can't be recorded turns red and logs why.
+    """
+    from ue_spawn import spawn_manim
+    from ue_math.manim_render.client import example_names
+
+    results = {}
+    for i, scene in enumerate(example_names()):
+        row, column = divmod(i, 4)
+        loc = FVector(0, base_y + 400 + column * 700, 1000 - row * 400)
+        actor = None
+        t0 = time.monotonic()
+        try:
+            actor = spawn_manim(scene, location=loc)
+        except Exception as e:
+            _log_exception(f'manim_{scene}', e)
+        results.update(_result(f'manim_{scene}', actor, elapsed=time.monotonic() - t0))
+    return results
+
+
+# LaTeX as solid 3D characters.
+
+def test_latex(base_y=0):
+    """Formulas as solid 3D characters (spawn_latex), 2 columns.
+
+    Click one to edit its source, Ctrl+Enter or Escape when done. Offline checks
+    are in ue_math/latex/test_latex.py.
+    """
+    from ue_spawn import spawn_latex
+
+    results = {}
+    for i, (name, source) in enumerate(LATEX_EXAMPLES):
+        column, row = divmod(i, 5)
+        loc = FVector(0, base_y + 100 + column * 1000, 1200 - row * 270)
+        actor = None
+        t0 = time.monotonic()
+        try:
+            actor = spawn_latex(source, location=loc)
+            errors = actor.get_py_proxy().errors if actor else []
+        except Exception as e:
+            _log_exception(f'latex_{name}', e)
+            errors = []
+        results.update(_result(f'latex_{name}', actor, extra='; '.join(errors),
+                               elapsed=time.monotonic() - t0))
+    return results
+
+
+LATEX_EXAMPLES = [
+    ('gauss', r'\int_{-\infty}^{\infty} e^{-x^2}\,dx = \sqrt{\pi}'),
+    ('basel', r'\sum_{n=1}^{\infty} \frac{1}{n^2} = \frac{\pi^2}{6}'),
+    ('quadratic', r'x = \frac{-b \pm \sqrt{b^2-4ac}}{2a}'),
+    ('matrix', r'\begin{pmatrix} \cos\theta & -\sin\theta \\ '
+               r'\sin\theta & \cos\theta \end{pmatrix}'
+               r'\begin{bmatrix} x \\ y \end{bmatrix}'),
+    ('cases', r'|x| = \begin{cases} \textcolor{skyblue}{x} & \text{if } x \ge 0 \\ '
+              r'\textcolor{orange}{-x} & \text{otherwise} \end{cases}'),
+    ('maxwell', r'\begin{aligned} \nabla\cdot\vec{E} &= \frac{\rho}{\varepsilon_0} \\ '
+                r'\nabla\times\vec{B} &= \mu_0\vec{J} + \mu_0\varepsilon_0'
+                r'\frac{\partial\vec{E}}{\partial t} \end{aligned}'),
+    ('einstein', r'R_{\mu\nu} - \tfrac12 R\,g_{\mu\nu} + \Lambda g_{\mu\nu} = '
+                 r'\frac{8\pi G}{c^4} T_{\mu\nu}'),
+    ('schrodinger', r'i\hbar\,\frac{\partial}{\partial t}\left|\psi\right\rangle = '
+                    r'\hat{H}\left|\psi\right\rangle'),
+    ('text', r'Let $f:\mathbb{C}\to\mathbb{C}$ be \textbf{entire} and bounded.'
+             '\n' r'Then $f$ is constant. \LaTeX'),
+    ('braces', r'\boxed{\underbrace{1+\tfrac12+\tfrac14+\cdots}_{=2} < '
+               r'\overbrace{e}^{\approx 2.718}}'),
+]
 
 
 # Aggregator
@@ -1520,7 +1929,16 @@ def test_spawn_all(uobject=None, input_manager=None, tests=None):
         ('test_desktop_icons_cylinder', test_desktop_icons_cylinder),
         ('test_icon',           test_icon),
         ('test_exe_icon',       test_exe_icon),
+        ('test_nd_table',       test_nd_table),
+        ('test_nd_table_text',  test_nd_table_text),
+        ('test_nd_table_spread', test_nd_table_spread),
         ('test_plot',           test_plot),
+        ('test_math_examples',  test_math_examples),
+        ('test_swaptube',       test_swaptube),
+        ('test_manim',          test_manim),
+        ('test_ga_graph',       test_ga_graph),
+        ('test_zoom_plot',      test_zoom_plot),
+        ('test_latex',          test_latex),
         ('test_file_explorer',  test_file_explorer),
         ('test_3d_table_resize', test_3d_table_resize),
         ('test_3d_table_5x5x5', test_3d_table_5x5x5),
@@ -1549,6 +1967,9 @@ def test_spawn_all(uobject=None, input_manager=None, tests=None):
             _log(f'WARNING: unknown test names ignored: {sorted(unknown)}')
         non_interactive = [(n, fn) for (n, fn) in non_interactive if n in selected]
         interactive = [(n, c)  for (n, c)  in interactive    if n in selected]
+
+    from ue_math.plot_color_controls import CONTROLS
+    CONTROLS.clear()    # plots from an earlier run are gone
 
     results = {}
     timings = {}   # fn_name -> seconds (whole-fn wall time)
@@ -1582,6 +2003,12 @@ def test_spawn_all(uobject=None, input_manager=None, tests=None):
     if uobject is not None and input_manager is not None:
         for fn_name, fn_call in interactive:
             _run(fn_name, fn_call)
+
+    if CONTROLS.targets and input_manager is not None:
+        try:
+            CONTROLS.bind(input_manager)
+        except Exception as e:
+            _log_exception('plot_color_controls', e)
 
     passed = sum(1 for v in results.values() if v['ok'])
     failed = len(results) - passed

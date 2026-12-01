@@ -1,0 +1,13 @@
+/NOLOGO
+/errorReport:prompt
+/MACHINE:x64
+/SUBSYSTEM:WINDOWS
+/DEF
+/NAME:"UE4Editor-UEWaterIntegration.dll"
+/IGNORE:4221
+/NODEFAULTLIB
+"C:\Users\Nick\Documents\Unreal Projects\Starcel9\Intermediate\Build\Win64\Starcel9Editor\Development\Engine\SharedPCH.Engine.ShadowErrors.h.obj"
+"C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\WaterPhysics_4.27\Intermediate\Build\Win64\UE4Editor\Development\UEWaterIntegration\Module.UEWaterIntegration.cpp.obj"
+"C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\WaterPhysics_4.27\Intermediate\Build\Win64\UE4Editor\Development\UEWaterIntegration\Module.UEWaterIntegration.gen.cpp.obj"
+"C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\WaterPhysics_4.27\Intermediate\Build\Win64\UE4Editor\Development\UEWaterIntegration\Default.rc2.res"
+/OUT:"C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\WaterPhysics_4.27\Intermediate\Build\Win64\UE4Editor\Development\UEWaterIntegration\UE4Editor-UEWaterIntegration.lib"

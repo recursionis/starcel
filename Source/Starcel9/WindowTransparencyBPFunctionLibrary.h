@@ -7,8 +7,16 @@
 #include "WindowTransparencyBPFunctionLibrary.generated.h"
 
 /**
- * Blueprint function library for controlling window transparency on Windows
- * Note: These functions are no-ops on dedicated server builds
+ * Controls transparency of the game window on Windows (D3D11).
+ *
+ * Works in standalone (-game) and packaged builds. In the editor / PIE every function is a
+ * no-op that returns false, because the "game window" there belongs to the editor.
+ * Also a no-op on dedicated servers and other platforms.
+ *
+ * Required in DefaultEngine.ini, [/Script/Engine.RendererSettings]:
+ *   r.PostProcessing.PropagateAlpha=2   scene alpha must survive the tonemapper
+ *   r.DefaultBackBufferPixelFormat=0    8 bit alpha (the default format only has 2 bits)
+ *   r.D3D11.UseAllowTearing=0           flip-model swap chains ignore window alpha
  */
 UCLASS()
 class STARCEL9_API UWindowTransparencyBPFunctionLibrary : public UBlueprintFunctionLibrary
@@ -17,46 +25,53 @@ class STARCEL9_API UWindowTransparencyBPFunctionLibrary : public UBlueprintFunct
 
 public:
     /**
-     * Enable window transparency (DWM composition)
-     * This only enables the ability to show transparency - use post-process materials to control what's transparent
-     * @param bKeepBorder - If true, keeps window border/titlebar. If false, removes them for borderless transparent window
+     * Per-pixel transparency: wherever nothing is rendered, the desktop shows through.
+     * A sky sphere counts as something rendered, so hide it first.
+     * @param bKeepBorder - If true, keeps the title bar and border
+     * @return true if the window is now transparent
      */
     UFUNCTION(BlueprintCallable, Category = "Window|Transparency")
-        static void EnableWindowTransparency(bool bKeepBorder = true);
+        static bool EnableWindowTransparency(bool bKeepBorder = false);
 
-    /**
-     * Disable window transparency and restore normal rendering
-     */
+    /** Undo EnableWindowTransparency / EnableChromaKeyTransparency and restore the window style. */
     UFUNCTION(BlueprintCallable, Category = "Window|Transparency")
         static void DisableWindowTransparency();
 
-    /**
-     * Set window as desktop background (live wallpaper mode)
-     */
-    UFUNCTION(BlueprintCallable, Category = "Window|Transparency")
-        static void SetAsDesktopBackground();
+    /** True while per-pixel or chroma key transparency is active. */
+    UFUNCTION(BlueprintPure, Category = "Window|Transparency")
+        static bool IsWindowTransparencyEnabled();
 
     /**
-     * Restore window from desktop background mode
+     * Fallback that only needs r.D3D11.UseAllowTearing=0: pixels that are exactly this color
+     * become transparent. All or nothing per pixel, so edges are hard.
      */
+    UFUNCTION(BlueprintCallable, Category = "Window|Transparency")
+        static bool EnableChromaKeyTransparency(int32 R = 0, int32 G = 255, int32 B = 0, bool bKeepBorder = true);
+
+    /** Undo EnableChromaKeyTransparency. Does nothing if chroma key is not active. */
+    UFUNCTION(BlueprintCallable, Category = "Window|Transparency")
+        static void DisableChromaKeyTransparency();
+
+    /** Keep the window above all others. */
+    UFUNCTION(BlueprintCallable, Category = "Window|Transparency")
+        static bool SetWindowTopmost(bool bTopmost);
+
+    /** Live wallpaper mode: put the window behind the desktop icons. */
+    UFUNCTION(BlueprintCallable, Category = "Window|Transparency")
+        static bool SetAsDesktopBackground();
+
+    /** Undo SetAsDesktopBackground. */
     UFUNCTION(BlueprintCallable, Category = "Window|Transparency")
         static void RestoreFromDesktopBackground();
 
-    /**
-     * Enable/disable OS-level click-through (all clicks pass through window)
-     * @param bEnable - If true, all mouse input passes through. If false, window receives input normally
-     */
+    /** OS-level click-through: all mouse input goes to whatever is behind the window. */
     UFUNCTION(BlueprintCallable, Category = "Window|Transparency")
-        static void SetClickThrough(bool bEnable);
+        static bool SetClickThrough(bool bEnable);
 
     /**
-     * Check if there's UE content under the mouse (for per-pixel click-through)
-     * Returns true if there's an actor or UI widget under mouse
+     * True if an actor is under the OS cursor. Works while click-through is on, so it can drive
+     * SetClickThrough for per-pixel click-through.
      */
     UFUNCTION(BlueprintCallable, meta = (WorldContext = "WorldContextObject"), Category = "Window|Transparency")
         static bool HasContentUnderMouse(UObject* WorldContextObject);
-
-private:
-    static bool bIsTransparencyEnabled;
-    static bool bIsDesktopBackground;
 };

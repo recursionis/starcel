@@ -1,5 +1,10 @@
 import unreal_engine as ue
 
+# UnrealEnginePython reloads this module when the actor spawns, which makes a
+# second PyActorGlobalClick class. A reload keeps the module's globals, so the
+# state shared by both classes is here.
+_STATE = globals().get('_STATE') or {'focused': None, 'unfocus_handlers': []}
+
 
 class PyActorGlobalClick:
     """Singleton PyActor that hosts the world's global click/input tick.
@@ -20,20 +25,24 @@ class PyActorGlobalClick:
     to focus loss (e.g. recompute table layout).
     """
 
-    _focused_actor = None
-    _on_unfocus_handlers = []
-
     @classmethod
     def set_focused_actor(cls, actor):
         """Set the currently focused Text3D actor (or None to clear).
         Fires registered unfocus handlers for the previous actor if it
         differs from `actor`."""
-        prev = cls._focused_actor
+        prev = _STATE['focused']
         if prev is actor:
             return
-        cls._focused_actor = actor
+        _STATE['focused'] = actor
+        for a, focused in ((prev, False), (actor, True)):
+            executor = getattr(a, 'text3d_executor', None)
+            if executor is not None:
+                try:
+                    executor.on_focus(focused)
+                except Exception:
+                    pass    # destroyed actor
         if prev is not None:
-            for handler in list(cls._on_unfocus_handlers):
+            for handler in list(_STATE['unfocus_handlers']):
                 try:
                     handler(prev)
                 except Exception as e:
@@ -45,22 +54,27 @@ class PyActorGlobalClick:
 
     @classmethod
     def get_focused_actor(cls):
-        return cls._focused_actor
+        return _STATE['focused']
+
+    @classmethod
+    def forget_focused_actor(cls):
+        """Clear a focused actor that no longer exists (no handlers fire)."""
+        _STATE['focused'] = None
 
     @classmethod
     def is_any_focused(cls):
-        return cls._focused_actor is not None
+        return _STATE['focused'] is not None
 
     @classmethod
     def add_unfocus_handler(cls, fn):
         """Register fn(prev_actor) to fire when an actor loses focus."""
-        if fn not in cls._on_unfocus_handlers:
-            cls._on_unfocus_handlers.append(fn)
+        if fn not in _STATE['unfocus_handlers']:
+            _STATE['unfocus_handlers'].append(fn)
 
     @classmethod
     def remove_unfocus_handler(cls, fn):
         try:
-            cls._on_unfocus_handlers.remove(fn)
+            _STATE['unfocus_handlers'].remove(fn)
         except ValueError:
             pass
 

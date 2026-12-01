@@ -54,7 +54,7 @@ class FileExplorer:
                                       None) or self.DEFAULT_FOLDER
 
         try:
-            from nd_table.unreal_integration import UnrealTableRenderer
+            from ue_math.nd_table.unreal_integration import UnrealTableRenderer
             self.renderer = UnrealTableRenderer(
                 world=get_world(),
                 cell_spacing=120.0,
@@ -112,7 +112,7 @@ class FileExplorer:
         return results
 
     def _render(self, results):
-        from nd_table.ndtable import Table
+        from ue_math.nd_table.ndtable import Table
 
         # Free previously-spawned icons if we're re-rendering.
         for a in self._icon_actors:
@@ -235,6 +235,8 @@ class FileExplorer:
                 continue
 
             if actor is not None:
+                # Follow the cell when the table is resized (1: keep world)
+                actor.attach_to_actor(icon_cell, '', 1, 1, 1, False)
                 self._icon_actors.append(actor)
                 spawned += 1
 

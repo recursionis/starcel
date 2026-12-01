@@ -1,6 +1,6 @@
 import unreal_engine as ue
 from pathlib import Path
-import pystubgen, inspect, re, os
+import pystubgen, inspect, keyword, re, os
 import unreal_engine.enums as enums
 import unreal_engine.structs as structs
 
@@ -23,6 +23,22 @@ import unreal_engine.structs as structs
 #         self.gen_intellisense_stubs_classes()
 #         self.gen_intellisense_stubs_structs()
 #         self.gen_intellisense_stubs_enums()
+
+# Starts __init__.py
+IMPORT_GUARD = """\
+# IDE stub. Unreal's own unreal_engine is built in and never loads this file.
+# Outside Unreal, fail the way a missing module does: callers test ImportError.
+from typing import TYPE_CHECKING
+if not TYPE_CHECKING:
+    raise ImportError('unreal_engine is only available inside Unreal')
+
+"""
+
+
+def is_valid_name(name):
+    """Blueprint names can contain spaces or dashes, which would break the stub."""
+    return name.isidentifier() and not keyword.iskeyword(name)
+
 
 def gen_intellisense_stubs():
     """
@@ -144,6 +160,10 @@ RF_ALL_FLAGS: int
     # Replace all __unknown_params__ with self, *args, **kwargs
     source = re.sub(r"\(__unknown_params__\)", "(self, *args, **kwargs)", source)
 
+    # Comment out keywords used as names (EUserInterfaceActionType.None = ...)
+    source = re.sub(r"^([ \t]*)(?=[\w.]*\.(?:None|True|False)\s*=)", r"\1# ",
+                    source, flags=re.M)
+
     # Output path
     stubFilePath = Path(os.path.join(os.path.abspath(ue.get_content_dir()),
                                      "Scripts", "unreal_engine", "__init__.py"))
@@ -155,6 +175,7 @@ RF_ALL_FLAGS: int
 
     # Write everything to file
     with open(str(stubFilePath), 'w', encoding='utf8') as outputFile:
+        outputFile.write(IMPORT_GUARD)
         outputFile.write('# UE4.27 Constants Stub\n')
         outputFile.write(constants_stub)
         outputFile.write('\n\n# Freeform Methods\n')
@@ -190,13 +211,22 @@ RF_ALL_FLAGS: int
 def gen_intellisense_stubs_classes():
     class_def_list = []
     for _class in ue.all_classes():
+        if not is_valid_name(_class.get_name()):
+            continue
         class_def = [f'class {_class.get_name()}:']
         for function in _class.functions():
+            if not is_valid_name(function):
+                continue
             class_def.append(f'    def {function}(__unknown_params__):')
             class_def.append(f'        pass\n')
 
         for _property in _class.properties():
-            class_def.append(f'    {_property} = "__unknown__"\n')
+            if is_valid_name(_property):
+                class_def.append(f'    {_property} = "__unknown__"\n')
+            else:
+                class_def.append(f'    # {_property} = "__unknown__"\n')
+
+        class_def.append('    pass\n')      # the rest can be empty or comments
 
         class_def_list.append('\n'.join(class_def))
 
@@ -211,7 +241,7 @@ def gen_intellisense_stubs_structs():
     # Mapping of structs to fields with Python types
     structs_to_stub = {
         "FVector": {"X": float, "Y": float, "Z": float},
-        "FRotator": {"__init__(self, roll: float = 0.0, pitch: float = 0.0, yaw: float = 0.0) -> None": "...", "Pitch": float, "Yaw": float, "Roll": float}, # FRotator(roll, pitch, yaw). However, the API for the constructor in Unreal C++ uses (pitch, yaw, roll), despite (roll, pitch, yaw) being used in the editor.
+        "FRotator": {"def __init__(self, roll: float = 0.0, pitch: float = 0.0, yaw: float = 0.0) -> None": "...", "Pitch": float, "Yaw": float, "Roll": float}, # FRotator(roll, pitch, yaw). However, the API for the constructor in Unreal C++ uses (pitch, yaw, roll), despite (roll, pitch, yaw) being used in the editor.
         "FTransform": {"Translation": "FVector", "Rotation": "FRotator", "Scale3D": "FVector"},
         "FQuat": {"X": float, "Y": float, "Z": float, "W": float},
         "FLinearColor": {"R": float, "G": float, "B": float, "A": float},

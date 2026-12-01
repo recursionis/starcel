@@ -72,7 +72,7 @@ class Graph:
         return self.panel.at(self.u, self.v + self.h, depth=ui.Panel.DEPTH + 2.0 * U)
 
     def _build_3d(self):
-        from ue_math_plotter import create_plotter
+        from ue_math.ue_math_plotter import create_plotter
         W, H = self.w * S, self.h * S
         self.plotter = create_plotter(
             world=ui.get_world(), origin=self._origin_world(),

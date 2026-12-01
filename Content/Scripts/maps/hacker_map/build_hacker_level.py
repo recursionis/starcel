@@ -77,7 +77,7 @@ def _ensure_pyactor(world):
 def _remove_main_pyactors(world, keep):
     """Delete placed PyActors that would run main.Main in this map (a
     BP_PyActor, whose default module is 'main'). main.Main possesses the
-    drone and spawns test_earth's globes at the origin — right where
+    drone and spawns its test tables/plots at the origin — right where
     HackerMap's fixed camera sits. Other PyActors are left alone."""
     from unreal_engine.classes import EditorLevelLibrary
     for a in list(world.all_actors()):

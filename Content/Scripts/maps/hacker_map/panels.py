@@ -142,8 +142,8 @@ class SystemPanel(BasePanel):
     def _build_processes(self):
         self.text('TOP PROCESSES', 4, 450, 12)
         self.text('PID | NAME | CPU | MEM', 164, 453, 7.5, theme.GLOW_SOFT)
-        from nd_table.ndtable import Table
-        from nd_table.unreal_integration import UnrealTableRenderer
+        from ue_math.nd_table.ndtable import Table
+        from ue_math.nd_table.unreal_integration import UnrealTableRenderer
         rows = 5
         t = Table(shape=(4, rows))
         for r in range(rows):
@@ -153,7 +153,7 @@ class SystemPanel(BasePanel):
             t[(3, r)] = '0.0%'
         self.proc_renderer = UnrealTableRenderer(
             world=ui.get_world(), cell_spacing=60.0, orientation_preset='wall_table',
-            text_mode='3d', enable_resize=False, auto_size=False,
+            text_mode='3d', enable_resize=False, auto_size=False, editable=False,
             padding_y_pos=14.0, padding_y_neg=0.0, padding_z_pos=4.0, padding_z_neg=4.0)
         # Fixed column widths (in characters): measuring Text3D bounds right
         # after spawning gives ~0 (glyphs aren't built yet), which collapsed
@@ -355,7 +355,7 @@ class NetworkPanel(BasePanel):
     def _build_globe_shell(self):
         """Green wireframe lat/long shell + 'ping' spikes (MathPlotter lines)
         around the staged globe."""
-        from ue_math_plotter import create_plotter
+        from ue_math.ue_math_plotter import create_plotter
         c = self.STAGE
         R = self.GLOBE_R_UU * 1.04
         p = create_plotter(world=ui.get_world(), origin=c, units_per_uu=1.0)

@@ -32,7 +32,8 @@ class PyPawnDrone:
     Speed          : Shift + Scroll (x2 / /2)
     Spring arm     : Alt + Scroll   (scroll up = shorter, scroll down = longer, lerped)
     Free look      : Hold Alt (without Ctrl) -> FreeLookCamera active
-                     Release -> FirstPersonCameraCenter active
+                     Release -> FirstPersonCameraCenter active, or the
+                     camera that replaces it (equip_camera)
     continuous_tilt: True  -> full local rotation (default)
                      False -> screen-space: world yaw + clamped world pitch,
                               mouse-up always moves camera up regardless of roll
@@ -59,6 +60,9 @@ class PyPawnDrone:
         self._yaw = rot.yaw
         self._pitch = rot.pitch
         self._roll = rot.roll
+
+        # The camera the AR glasses are turning (see ar_glasses.head_tracking)
+        self.head_camera = None
 
         self._axis_forward = 0.0
         self._axis_right = 0.0
@@ -250,6 +254,9 @@ class PyPawnDrone:
         Call with True BEFORE unpossessing (needs the drone's PC) and with
         False after re-possessing."""
         self._suspended = suspended
+        owner = getattr(self, '_camera_owner', None)
+        if owner is not None:
+            owner.on_drone_suspended(suspended)   # whole-viewport settings
         if suspended:
             self._axis_forward = self._axis_right = self._axis_up = 0.0
             self._axis_mouse_x = self._axis_mouse_y = 0.0
@@ -275,6 +282,63 @@ class PyPawnDrone:
         except Exception as e:
             ue.log_warning(f"PyPawnDrone: could not find component '{name}': {e}")
             return None
+
+    # #
+    #  First-person camera replacement (see pyactor_camera.py)            #
+    # #
+
+    FP_CAMERA = 'FirstPersonCameraCenter'
+    CINE_CAMERA = 'ReplacementCineCamera'
+
+    def _first_person_camera(self):
+        """The camera to look through when not free-looking: the replacement
+        while one is equipped, else the Blueprint's own."""
+        if getattr(self, '_camera_owner', None) is not None:
+            return self._cine_cam
+        return self._get_component(self.FP_CAMERA)
+
+    def equip_camera(self, owner):
+        """Replace the first-person camera with a CineCamera at the same spot
+        on the drone, so the drone keeps flying with another lens. *owner* is
+        the PyActorCamera that asked; a previous owner is told to let go.
+        Returns the CineCameraComponent for the owner to set up, or None."""
+        fpc = self._get_component(self.FP_CAMERA)
+        if fpc is None:
+            ue.log_warning(f'PyPawnDrone: no {self.FP_CAMERA} to replace')
+            return None
+        if getattr(self, '_cine_cam', None) is None:
+            from unreal_engine.classes import CineCameraComponent
+            # Child of the camera it replaces: same place, same rotation.
+            cam = self.uobject.add_actor_component(
+                CineCameraComponent, self.CINE_CAMERA, fpc)
+            # Only UFUNCTIONs here, no `cam.prop = x`: in editor builds that
+            # ends in PostEditChangeProperty, which reruns the drone's
+            # construction script and replaces all its Blueprint components.
+            cam.SetConstraintAspectRatio(False)   # fill the window, no black bars
+            self._cine_cam = cam
+        previous = getattr(self, '_camera_owner', None)
+        if previous is not None and previous is not owner:
+            previous.on_unequipped()
+        self._camera_owner = owner
+        self._show_first_person_camera()
+        return self._cine_cam
+
+    def unequip_camera(self):
+        """Back to the drone's own first-person camera."""
+        owner = getattr(self, '_camera_owner', None)
+        if owner is None:
+            return
+        self._camera_owner = None
+        owner.on_unequipped()
+        self._show_first_person_camera()
+
+    def _show_first_person_camera(self):
+        """Make exactly one first-person camera active — or none during
+        free-look, where FreeLookCamera stays on until Alt is released."""
+        want = None if getattr(self, '_free_look', False) else self._first_person_camera()
+        for cam in (self._get_component(self.FP_CAMERA), getattr(self, '_cine_cam', None)):
+            if cam is not None:
+                cam.SetActive(cam == want, False)
 
     def _set_mesh_owner_no_see(self, enabled):
         try:
@@ -359,14 +423,12 @@ class PyPawnDrone:
         try:
             self._set_mesh_owner_no_see(False)
             flc = self._get_component('FreeLookCamera')
-            fpc = self._get_component('FirstPersonCameraCenter')
-            self._dbg(f"PyPawnDrone: alt pressed -> FreeLook ON  (flc={flc}, fpc={fpc})")
+            self._dbg(f"PyPawnDrone: alt pressed -> FreeLook ON  (flc={flc})")
             if flc:
                 flc.SetActive(True, False)
                 self._dbg(f"  FreeLookCamera.bIsActive after SetActive(True)  = {getattr(flc, 'bIsActive', '?')}")
-            if fpc:
-                fpc.SetActive(False, False)
-                self._dbg(f"  FirstPersonCameraCenter.bIsActive after SetActive(False) = {getattr(fpc, 'bIsActive', '?')}")
+            self._free_look = True
+            self._show_first_person_camera()
         except Exception as e:
             ue.log_warning(f"PyPawnDrone: alt pressed error: {e}")
 
@@ -374,14 +436,12 @@ class PyPawnDrone:
         try:
             self._set_mesh_owner_no_see(True)
             flc = self._get_component('FreeLookCamera')
-            fpc = self._get_component('FirstPersonCameraCenter')
-            self._dbg(f"PyPawnDrone: alt released -> FirstPerson ON (flc={flc}, fpc={fpc})")
+            self._dbg(f"PyPawnDrone: alt released -> FirstPerson ON (flc={flc})")
             if flc:
                 flc.SetActive(False, False)
                 self._dbg(f"  FreeLookCamera.bIsActive after SetActive(False) = {getattr(flc, 'bIsActive', '?')}")
-            if fpc:
-                fpc.SetActive(True, False)
-                self._dbg(f"  FirstPersonCameraCenter.bIsActive after SetActive(True)  = {getattr(fpc, 'bIsActive', '?')}")
+            self._free_look = False
+            self._show_first_person_camera()
         except Exception as e:
             ue.log_warning(f"PyPawnDrone: alt released error: {e}")
 
@@ -390,7 +450,7 @@ class PyPawnDrone:
     # #
 
     def _on_scroll_up(self):
-        """Ctrl: grow / Alt: camera closer / Shift: faster"""
+        """Ctrl: grow / Alt: camera closer / Shift: faster / none: zoom plot"""
         if self._is_typing():
             return
         if self.input.is_key_down("Ctrl"):
@@ -399,9 +459,11 @@ class PyPawnDrone:
             self._on_alt_scroll_up()
         elif self.input.is_key_down("Shift"):
             self._on_shift_scroll_up()
+        else:
+            self._scroll_plot(+1)
 
     def _on_scroll_down(self):
-        """Ctrl: shrink / Alt: camera farther / Shift: slower"""
+        """Ctrl: shrink / Alt: camera farther / Shift: slower / none: zoom plot"""
         if self._is_typing():
             return
         if self.input.is_key_down("Ctrl"):
@@ -410,6 +472,13 @@ class PyPawnDrone:
             self._on_alt_scroll_down()
         elif self.input.is_key_down("Shift"):
             self._on_shift_scroll_down()
+        else:
+            self._scroll_plot(-1)
+
+    def _scroll_plot(self, steps):
+        """No modifier: zoom the plot being pointed at"""
+        import plot_scroll
+        plot_scroll.scroll(steps)
 
     def _on_ctrl_scroll_up(self):
         new = max(0.0, self.size_selector.increase_value(self._target_scale.x))
@@ -514,7 +583,10 @@ class PyPawnDrone:
         up = self._axis_up
         if fwd == 0.0 and right == 0.0 and up == 0.0:
             return
-        rot = self.uobject.get_actor_rotation()
+        if self.head_camera is not None:
+            rot = self.head_camera.get_world_rotation()   # fly where you look
+        else:
+            rot = self.uobject.get_actor_rotation()
         fwd_vec = KismetMathLibrary.GetForwardVector(rot)
         right_vec = KismetMathLibrary.GetRightVector(rot)
         up_vec = KismetMathLibrary.GetUpVector(rot)
