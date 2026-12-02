@@ -1,0 +1,13 @@
+{
+	"RemapUnityFiles": 
+	{
+		"Module.OceanologyIntegration.cpp.obj": [
+			"OceanologyIntegrationModule.cpp.obj",
+			"WaterPhysics_Oceanology.cpp.obj"
+		],
+		"Module.OceanologyIntegration.gen.cpp.obj": [
+			"OceanologyIntegration.init.gen.cpp.obj",
+			"WaterPhysics_Oceanology.gen.cpp.obj"
+		]
+	}
+}

@@ -20,6 +20,13 @@ from ar_glasses.rayneo import RayNeoGlasses
 # with the crosshair hangs on them and comes along.
 CAMERAS = ('FirstPersonCameraCenter', 'FollowCamera')
 
+# How far the view turns for each degree the head turns. A whole-number
+# YAW_GAIN keeps turning all the way round smooth.
+YAW_GAIN = 2.0
+PITCH_GAIN = 1.0
+# Degrees the view looks up while the glasses are on, with the head level.
+PITCH_OFFSET = 30.0
+
 
 class HeadTracking:
 
@@ -78,7 +85,8 @@ class HeadTracking:
             return
         if self._reference is None:
             self._reference = coords.yaw_only(q)
-        head = coords.mul(coords.inverse(self._reference), q)
+        head = coords.amplified(coords.mul(coords.inverse(self._reference), q),
+                                YAW_GAIN, PITCH_GAIN, PITCH_OFFSET)
         self._cam.set_relative_rotation(
             FRotator(*coords.to_rotator(coords.mul(self._base, head))))
 

@@ -87,7 +87,7 @@ void ProcessNode(aiNode* Node, const aiScene* Scene, int ParentNodeIndex, int* C
 	}
 }
 
-FFinalReturnData UMeshLoader::LoadMeshFromFile(FString FilePath, EPathType type)
+FFinalReturnData UMeshLoader::LoadMeshFromFile(FString FilePath, ERMLPathType type)
 {
     FFinalReturnData ReturnData;
 	ReturnData.Success = false;
@@ -101,10 +101,10 @@ FFinalReturnData UMeshLoader::LoadMeshFromFile(FString FilePath, EPathType type)
 	std::string FinalFilePath;
 	switch (type)
 	{
-	    case EPathType::Absolute:
+	    case ERMLPathType::Absolute:
 		    FinalFilePath = TCHAR_TO_UTF8(*FilePath);
 		    break;
-	    case EPathType::Relative:
+	    case ERMLPathType::Relative:
 		    FinalFilePath = TCHAR_TO_UTF8(*FPaths::Combine(FPaths::ProjectContentDir(), FilePath));
 		    break;
 	}

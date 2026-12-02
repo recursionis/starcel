@@ -1,0 +1,13 @@
+{
+	"RemapUnityFiles": 
+	{
+		"Module.UEWaterIntegration.cpp.obj": [
+			"UEWaterIntegrationModule.cpp.obj",
+			"WaterPhysics_WaterBody.cpp.obj"
+		],
+		"Module.UEWaterIntegration.gen.cpp.obj": [
+			"UEWaterIntegration.init.gen.cpp.obj",
+			"WaterPhysics_WaterBody.gen.cpp.obj"
+		]
+	}
+}

@@ -13,6 +13,7 @@ they have in queues, which tick() empties; Unreal is only touched in tick().
 """
 
 import math
+import os
 import queue
 import textwrap
 import threading
@@ -43,6 +44,22 @@ def _log(text, warning=False):
         print(f'marcus: {text}')
 
 
+def in_game():
+    """Is a window of this process the one that the user is in?"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.WinDLL('user32')
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND,
+                                                    ctypes.POINTER(wintypes.DWORD)]
+        pid = wintypes.DWORD()
+        user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(pid))
+        return pid.value == os.getpid()
+    except (AttributeError, ImportError, OSError):
+        return True                 # not Windows, where typing isn't read that way
+
+
 class Question:
     def __init__(self, text):
         self.text, self.yes, self.ready = text, False, threading.Event()
@@ -57,6 +74,8 @@ class Marcus:
     def __init__(self, make_brain=Brain):
         self._make_brain = make_brain
         self.actor = self.body = None
+        self.box = None             # a chatbox.ChatBox, where a map has one
+        self.always_face = False    # turn to the player even when idle
         self._reset()
 
     def _reset(self):
@@ -79,6 +98,7 @@ class Marcus:
         self._voice_errors = set()
         self._now = 0.0
         self._spawned = False
+        self._left_typing = False   # was the user typing when they left the game?
 
     # FOR THE USER
 
@@ -91,6 +111,8 @@ class Marcus:
             if not self._questions:
                 return              # the cell was clicked again
         self._last = (text, time.monotonic())
+        if self.box is not None:
+            self.box.add('You', text)
         if self._questions:
             word = text.lower().strip(' .!')
             self._questions[0].answer(word in YES)
@@ -101,6 +123,8 @@ class Marcus:
             self._spawned = True    # he attaches on his first tick
             spawn_marcus()
         self.stop()
+        if self.box is not None:
+            self.box.log.end()
         self._thinking = True
         if self.body is not None:
             self.body.face_player = True
@@ -109,7 +133,10 @@ class Marcus:
                 self.body.mind.do(clip)
         self._ensure_brain().send(text)
 
-    run = __call__      # what the prompt (pyactor_shell_executor) calls
+    def run(self, text):
+        """What the prompt (pyactor_shell_executor) calls."""
+        if in_game():
+            self(text)
 
     def stop(self):
         """Stop talking."""
@@ -147,6 +174,9 @@ class Marcus:
         if self.body is None:
             return
         self.body.face_player = True
+        if self.box is not None:
+            self.box.focus()
+            return
         loc, yaw, s = self._beside(14.0)
         child = getattr(self._prompt, 'text3d_actor', None) if self._alive(self._prompt) else None
         if child is None or not self._alive(child):
@@ -164,7 +194,8 @@ class Marcus:
         try:
             from actors.pyactor_global_click import PyActorGlobalClick
             focused = PyActorGlobalClick.get_focused_actor()
-            return focused is not None and focused is getattr(self._prompt, 'text3d_actor', None)
+            prompt = self.box.prompt if self.box is not None else self._prompt
+            return focused is not None and focused is getattr(prompt, 'text3d_actor', None)
         except Exception:
             return False
 
@@ -219,6 +250,7 @@ class Marcus:
 
     def tick(self, dt):
         self._now += dt
+        self._guard_typing()
         self._run_calls()
         self._take_events()
         if self.body.tick(dt):
@@ -233,10 +265,27 @@ class Marcus:
         if mind.mode != 'idle' and self.body.target is None:
             self.body.face_player = True
         elif mind.mode == 'idle':
-            self.body.face_player = False
+            self.body.face_player = self.always_face and self.body.target is None
         if self._clear_at is not None and self._now > self._clear_at and not self._questions:
             self._show('')
         self._follow()
+
+    def _guard_typing(self):
+        """The typing system reads the keyboard wherever the user types. What is
+        typed in other programs must not get to Gemini, so leaving the game leaves
+        the prompt, and coming back goes back to it."""
+        typing = self.typing
+        if not typing and not self._left_typing:
+            return
+        here = in_game()
+        if typing and not here:
+            from actors.pyactor_text3d import PyActorText3D
+            PyActorText3D._unfocus()
+            self._left_typing = True
+        elif self._left_typing and here:
+            self._left_typing = False
+            if not typing and not self._user_is_typing():
+                self.chat()
 
     # BETWEEN THREADS
 
@@ -295,7 +344,8 @@ class Marcus:
                 if clip:
                     self.body.mind.do(clip)
                 if not self.body.mouth.speaking and not self._waiting:
-                    self._show('' if text == 'thinking' else f'({text.replace("_", " ")})')
+                    self._show('' if text == 'thinking' and self.box is None else
+                               f'({text.replace("_", " ")})', keep=self.box is not None)
             elif kind == 'ask':
                 _log(f'asks: {text.text}')
                 self.body.mind.do('Question')
@@ -311,6 +361,9 @@ class Marcus:
                 self._clear_at = self._now + 3 * LINGER
             elif kind == 'done':
                 self._thinking = False
+                if self.box is not None:
+                    if self.box.log.status.startswith('('):
+                        self.box.status('')
                 self._last = ('', 0.0) if not self._questions else self._last
 
     def _ensure_voice(self):
@@ -352,7 +405,12 @@ class Marcus:
             if not spoken.text:
                 continue
             _log(spoken.text)
-            self._show(spoken.text, keep=True)
+            if self.box is not None:
+                self.box.status('')
+                self.box.add('Marcus', spoken.text, go_on=True)
+                self._show('', box=False)
+            else:
+                self._show(spoken.text, keep=True)
             self.body.mouth.speak(spoken)
             if spoken.pcm:
                 try:
@@ -399,8 +457,12 @@ class Marcus:
         y = here.y + s * (45 * math.sin(a) + 25 * math.sin(b))
         return FVector(x, y, here.z + height * s), yaw, TEXT_SCALE * s
 
-    def _show(self, text, keep=False):
-        """Words beside him. *keep*: until they are replaced."""
+    def _show(self, text, keep=False, box=True):
+        """Words beside him, or at the end of the box. *keep*: until they are replaced."""
+        if self.box is not None and box:
+            self._clear_at = None if keep or not text else self._now + LINGER
+            self.box.status(text)
+            return
         lines = []
         for line in text.split('\n'):
             lines += textwrap.wrap(line, WRAP, replace_whitespace=False,

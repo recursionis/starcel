@@ -163,7 +163,7 @@ class Actors(unittest.TestCase):
         a, b = ends(prims[0].row)
         np.testing.assert_allclose(a, [-2, 1, 0], atol=1e-6)
         np.testing.assert_allclose(b, [3, 2, 1], atol=1e-6)
-        self.assertAlmostEqual(prims[0].row[6] * 50, 0.05 * actors.UNIT)
+        self.assertAlmostEqual(prims[0].row[6] * 50, 0.05 * actors.STROKE_SCALE * actors.UNIT)
 
     def test_square_outline_is_four_cylinders(self):
         self.assertEqual(kinds(Square()), {'cylinder': 4})

@@ -16,7 +16,7 @@ class PyActorManim:
     player = None
 
     def setup(self, scene=None, path=None, code=None, uu=40.0, fps=30,
-              autoplay=False, panel=True):
+              autoplay=False, panel=False):
         """Show a scene here, instead of the one before if there was one."""
         from ue_math.manim_render.client import ManimPlayer, make_job
         if self.player is not None:

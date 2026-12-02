@@ -2323,7 +2323,7 @@ def spawn_zoom_plot(location=None, orientation='wall_graph', size=300.0,
 # spawn_manim — a manim scene as geometry in the world
 
 def spawn_manim(scene=None, path=None, code=None, location=None,
-                uu=40.0, fps=30, autoplay=False, panel=True, name=None):
+                uu=40.0, fps=30, autoplay=False, panel=False, name=None):
     """
     Show a manim (manimgl) scene; click the sphere at its lower left to play,
     pause and resume it. It is recorded by a Python process in the background
@@ -2341,7 +2341,7 @@ def spawn_manim(scene=None, path=None, code=None, location=None,
     location  centre of manim's frame; the viewer looks along +X
     uu        size of a manim unit (the frame is 14.2 x 8 of them)
     autoplay  start without a click
-    panel     dark rectangle behind the scene
+    panel     dark rectangle behind the scene (off by default)
 
     Returns the actor; actor.get_py_proxy().player has click() and state.
     """

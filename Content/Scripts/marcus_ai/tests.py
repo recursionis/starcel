@@ -22,7 +22,7 @@ sys.modules.setdefault('unreal_engine', None)      # the stub doesn't import
 import numpy as np                                  # noqa: E402
 
 from marcus_ai import animations as A               # noqa: E402
-from marcus_ai import body, brain, chat, config, tools, voice   # noqa: E402
+from marcus_ai import body, brain, chat, chatbox, config, tools, voice   # noqa: E402
 
 CLIPS = os.path.join(config.PROJECT, 'Content', 'Models', 'marcus', 'animations')
 
@@ -510,7 +510,7 @@ class Chat(Folder):
             return mouth.tick(dt)[1]
         self.body = NS(mind=mind, mouth=mouth, target=None, face_player=False, tick=tick)
         self.shown = []
-        self.m._show = lambda text, keep=False: self.shown.append(text)
+        self.m._show = lambda text, keep=False, box=True: self.shown.append(text)
         self.m.chat = lambda: None
         self.m._follow = lambda: None
         p = mock.patch.object(chat, '_log')
@@ -588,6 +588,153 @@ class Chat(Folder):
         t.join(5)
         self.assertTrue(got[0][1])
         self.assertTrue(box.run('look', {})[1])     # a brain of the last world
+
+
+class Boxes(unittest.TestCase):
+
+    def test_log(self):
+        log = chatbox.Log()
+        log.add('You', 'Hello')
+        log.add('Marcus', 'Hi.', go_on=True)
+        log.add('Marcus', 'Soup?', go_on=True)
+        self.assertEqual(log.lines(), ['You: Hello', 'Marcus: Hi. Soup?'])
+        log.end()
+        log.add('Marcus', 'More.', go_on=True)
+        self.assertEqual(log.lines()[-1], 'Marcus: More.')
+        log.status = '(thinking)'
+        self.assertEqual(log.lines()[-1], '(thinking)')
+
+    def test_size(self):
+        log = chatbox.Log()
+        for i in range(100):
+            log.add('You', f'{i} ' + 'word ' * 30)
+        self.assertEqual(len(log.lines()), chatbox.ROWS)
+        self.assertTrue(all(len(s) <= chatbox.COLS for s in log.lines()))
+        self.assertLessEqual(len(log.entries), chatbox.KEPT)
+        # All of what is asked about shows
+        log.status = '\n'.join(f'line {i}' for i in range(40)) + '\n\nYes or no?'
+        self.assertEqual(len(log.lines()), 42)
+        self.assertEqual(log.lines()[0], 'line 0')
+
+    def test_rows(self):
+        log = chatbox.Log(rows=16)
+        for i in range(40):
+            log.add('You', str(i))
+        self.assertEqual(len(log.lines()), 16)
+
+    def test_load(self):
+        log = chatbox.Log()
+        log.load([{'role': 'user', 'parts': [{'text': 'Hello'}]},
+                  {'role': 'model', 'parts': [{'functionCall': {}}]},
+                  {'role': 'user', 'parts': [{'functionResponse': {}}]},
+                  {'role': 'model', 'parts': [{'text': 'hm', 'thought': True},
+                                              {'text': '[Greeting] Hi, [Worry] Robert.'}]}])
+        self.assertEqual(log.lines(), ['You: Hello', 'Marcus: Hi, Robert.'])
+
+
+class Guard(unittest.TestCase):
+
+    def test_leaving_the_game(self):
+        focus = []
+        m = chat.Marcus(FakeBrain)
+        m.actor, m.body = NS(), NS()
+        m.chat = lambda: focus.append('chat')
+        text3d = types.ModuleType('actors.pyactor_text3d')
+        text3d.PyActorText3D = NS(_unfocus=lambda: focus.append('left'))
+        with mock.patch.dict(sys.modules, {'actors.pyactor_text3d': text3d}), \
+                mock.patch.object(chat.Marcus, 'typing', new_callable=mock.PropertyMock) as typing, \
+                mock.patch.object(chat, 'in_game') as here:
+            typing.return_value, here.return_value = True, True
+            m._guard_typing()
+            self.assertEqual(focus, [])
+            here.return_value = False
+            m.run('my password')                    # typed in another program
+            self.assertIsNone(m.brain)
+            m._guard_typing()
+            typing.return_value = False
+            m._guard_typing()
+            self.assertEqual(focus, ['left'])
+            here.return_value = True
+            m._guard_typing()
+            m._guard_typing()
+            self.assertEqual(focus, ['left', 'chat'])
+
+
+def load_map():
+    from importlib import util
+    spec = util.spec_from_file_location('marcus_map_main', os.path.join(
+        config.HERE, '..', 'maps', 'marcus_map', 'pyactor_main.py'))
+    fake = types.ModuleType('unreal_engine')
+    fake.FRotator = fake.FVector = object
+    with mock.patch.dict(sys.modules, {'unreal_engine': fake}):
+        main = util.module_from_spec(spec)
+        spec.loader.exec_module(main)
+    return main
+
+
+class Framing(unittest.TestCase):
+
+    def test_feet_on_the_bottom_edge(self):
+        import math
+        main = load_map()
+        across = math.tan(math.radians(main.FOV / 2))
+        for view, height in (((720, 1280), 100.0), ((720, 1280), 500.0),
+                             ((720, 1280), 2000.0), ((1600, 900), 100.0)):
+            (cx, cy, cz), (bx, by, bz), scale = main.framing((50.0, 20.0, 10.0), 350.0,
+                                                             height, view)
+            d, down = 50.0 - cx, across * view[1] / view[0]
+            self.assertAlmostEqual(cz - d * down, 10.0)                 # feet at the bottom
+            self.assertLessEqual(bz + height + main.TOP, cz + d * down + 1e-6)  # box in sight
+            self.assertLessEqual(350.0 / 2 + main.SIDE, d * across + 1e-6)
+            self.assertEqual((by, cy), (20.0, 20.0))                    # straight above him
+            self.assertAlmostEqual(bz, 10.0 + scale * main.HEAD + main.GAP)  # right on his head
+            self.assertGreaterEqual(scale * main.HEAD, main.MIN_HEIGHT - 1e-6)
+        # A shorter box: Marcus bigger, the camera where it was
+        a = main.framing((0, 0, 0), 350.0, 100.0, (720, 1280))
+        b = main.framing((0, 0, 0), 350.0, 300.0, (720, 1280))
+        self.assertGreater(a[2], b[2])
+        self.assertEqual(a[0], b[0])
+        self.assertAlmostEqual(a[2] - b[2], 200.0 / main.HEAD)
+        # and the box top stays at the top
+        self.assertAlmostEqual(a[1][2] + 100.0, b[1][2] + 300.0)
+
+    def test_rows(self):
+        main = load_map()
+        self.assertEqual(main.rows_for(50.0, 350.0, (720, 1280), 13.0, 50.0), 0)
+        self.assertEqual(main.rows_for(50.0 + 13.0 * 7.4, 350.0, (720, 1280), 13.0, 50.0), 7)
+        most = main.rows_for(10 ** 6, 350.0, (720, 1280), 13.0, 50.0)
+        box = 50.0 + 13.0 * most
+        self.assertGreaterEqual(main.framing((0, 0, 0), 350.0, box, (720, 1280))[2] * main.HEAD,
+                                main.MIN_HEIGHT - 1e-6)
+
+
+class Gaze(unittest.TestCase):
+
+    def test_aim(self):
+        from marcus_ai import gaze
+        # facing -X (yaw 180): straight ahead, then to his left (+Y in the world... -Y)
+        self.assertEqual(tuple(round(v, 6) for v in gaze.aim(-1, 0, 0, 180)), (0.0, 0.0))
+        side, up = gaze.aim(-1, 0, 1, 180)
+        self.assertAlmostEqual(up, 45.0)
+        self.assertAlmostEqual(side, 0.0)
+        left, _ = gaze.aim(-1, -1, 0, 180)
+        right, _ = gaze.aim(-1, 1, 0, 180)
+        self.assertAlmostEqual(left, -right)
+        self.assertAlmostEqual(abs(left), 45.0)
+
+    def test_share(self):
+        from marcus_ai import gaze
+        (hs, hu), (es, eu) = gaze.share(60.0, -10.0)
+        self.assertEqual((hs, hu, es, eu), (45.0, -10.0, 15.0, 0.0))
+        (hs, _), (es, _) = gaze.share(-200.0, 0.0)
+        self.assertEqual((hs, es), (-45.0, -25.0))
+
+    def test_ray(self):
+        from marcus_ai import gaze
+        self.assertEqual(gaze.ray(360, 640, (720, 1280), 90.0), (1.0, 0.0, 0.0))
+        x, y, z = gaze.ray(720, 0, (720, 1280), 90.0)
+        self.assertAlmostEqual(y, 1.0)
+        self.assertAlmostEqual(z, 640 / 360)
 
 
 if __name__ == '__main__':

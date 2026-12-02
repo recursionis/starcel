@@ -7,6 +7,7 @@ marcus_ai - Marcus, a Gemini chatbot with a body
 In a Text3D executor `marcus` is already there. Or click him and type.
 
     chat.py         marcus(): conversation, speech and questions, per tick
+    chatbox.py      the panel of MarcusMap with the conversation and a line to type into
     body.py         his clips, postures, walking, mouth and eyes
     brain.py        Gemini, on a background thread
     tools.py        what Gemini may do, and what it has to ask for

@@ -156,7 +156,6 @@ class Main:
             print(results)
 
             self.spawn_icon_balls()
-            self.spawn_marcus()
 
         post_startup(self.uobject)
 
@@ -255,14 +254,6 @@ class Main:
             else:
                 ac.call('Play')
                 ue.log("Background music: on")
-
-    def spawn_marcus(self):
-        """The Gemini chatbot: click him, or marcus("Hello") in an executor."""
-        try:
-            from marcus_ai.game import spawn_marcus
-            spawn_marcus(FVector(400, -300, 100), FRotator(0, 0, 143), floor=True)
-        except Exception as e:
-            ue.log_warning(f"spawn_marcus: {e}")
 
     def spawn_executor(self):
         from ue_spawn import spawn_focused_text3d_executor

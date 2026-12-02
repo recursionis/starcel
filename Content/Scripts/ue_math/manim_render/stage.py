@@ -26,7 +26,7 @@ from ue_math.manim_render.actors import KINDS
 MESHES = {k: f'/Engine/BasicShapes/{k.title()}.{k.title()}'
           for k in ('cylinder', 'sphere', 'cone', 'cube')}
 SPLINE_PATH, _, SPLINE_SCALE = pc.SPLINE_MESHES['cylinder']
-EMISSIVE = 0.35             # so that lines also show on their unlit side
+EMISSIVE = 0.6              # so that lines also show on their unlit side
 KEEP_CHUNKS = 4
 _KEEP_RELATIVE, _AXIS_Z, _CENTER = 0, 2, 1
 TEXT_TRIES = 120            # ticks to wait for a letter's mesh to be built

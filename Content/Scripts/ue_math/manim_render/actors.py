@@ -39,7 +39,10 @@ KINDS = tuple(COLUMNS)
 
 UNIT = 100.0                # UU per manim unit, before the scene is scaled
 THIN = 0.02                 # thickness of flat things, manim units
-MIN_RADIUS = 0.004
+# manim's stroke widths are pixels of a 1080p frame. A scene in the world is
+# seen far smaller than full screen, so lines are drawn thicker than that.
+STROKE_SCALE = 3.0
+MIN_RADIUS = 0.012          # manim units
 PIECES = 5                  # straight pieces a spline mesh bends in
 SPLINE_TOLERANCE = 0.006    # manim units
 
@@ -159,7 +162,7 @@ def stroke(mob, box, dz) -> List[Tuple[str, np.ndarray]]:
     rgba, width = np.atleast_2d(mob.data['stroke_rgba']), mob.data['stroke_width']
 
     def look(t):
-        r = geo.resample(width, np.array([t]))[0, 0] * geo.STROKE_UNIT / 2
+        r = geo.resample(width, np.array([t]))[0, 0] * geo.STROKE_UNIT / 2 * STROKE_SCALE
         return max(r, MIN_RADIUS) * UNIT, color(geo.resample(rgba, np.array([t]))[0])
     if geo.resample(width, np.linspace(0, 1, 9)).max() < 1e-3:
         return []
@@ -187,7 +190,8 @@ def stroke(mob, box, dz) -> List[Tuple[str, np.ndarray]]:
             continue
         if (d[i:j] @ d[i]).min() > 0.99999:
             pointed = w1[j - 1] < 0.1 * w0[i]
-            tip = w0[i] * geo.STROKE_UNIT / 2 * UNIT if pointed else None
+            tip = (max(w0[i] * geo.STROKE_UNIT / 2 * STROKE_SCALE, 2 * MIN_RADIUS) * UNIT
+                   if pointed else None)
             row = rod(ue(pts[0]), ue(pts[-1]), radius, rgb, tip)
             if row is not None:
                 out.append(('cone' if pointed else 'cylinder', row))

@@ -51,7 +51,7 @@ cell again replaces its graph:
 Points given directly in the subject list are draggable: hold the left mouse button
 on one and move. With the cursor hidden, aim the middle of the view at it instead.
 The multivector is updated in place, so every function() subject depending on it
-follows. Moving a point's sphere with the gizmo works too. Of a function returning
+follows. Of a function returning
 the whole list, the points it returns again each time (rather than new ones) are.
 
 Dragging anywhere else on a 3D graph turns it around its centre, as in ganja.
@@ -108,7 +108,7 @@ class Prim:
     tris:    Optional[np.ndarray] = None # 'mesh' only, (m, 3)
     width:   float = 1.0                 # multiplies lineWidth / pointRadius
     mv:      Any = None                  # draggable multivector
-    raw:     Any = None                  # pts before Model.turn
+    raw:     Any = None                  # pts before Model.spin
     offset:  Any = 0.0                   # added after the camera (labels)
     fixed:   bool = False                # not moved by the camera (titles)
     closed:  bool = False                # 'mesh' around a volume (spheres)
@@ -165,6 +165,7 @@ class Model:
         self._wedge_cache = {}
         self.turn = np.eye(3)                 # by the mouse, after camera()
         self.view = np.eye(3), np.zeros(3)    # both
+        self.spin = np.eye(3)                 # their rotation: raw -> pts
         self.lasting = None                   # see _build
         conformal = opts.get('conformal')
         if conformal is None:
@@ -564,9 +565,11 @@ class _Builder:
             if p.color != _RED:
                 p.color = self.color
             if self.opacity < 1.0 and not p.outline:
-                # Explicit alpha replaces the default. ganja examples make spheres
-                # 12 % opaque and rely on its highlights to show them.
-                p.opacity = max(self.opacity, 0.2) if p.closed else self.opacity
+                # Explicit alpha replaces the default. ganja examples use 12 %, on
+                # a plain page: lost in front of a sky.
+                p.opacity = max(self.opacity, 0.45 if p.closed else 0.25)
+            if p.outline and sum(p.color) > 1.5:     # shows on a bright sky too
+                p.color = tuple(0.45 * c for c in p.color)
             p.mv = mv
             self.prims.append(p)
         if prims:
@@ -639,7 +642,7 @@ class _Builder:
             self.put([Prim('segment', pts)])
         else:
             tris = np.array([[0, i, i + 1] for i in range(1, len(pts) - 1)])
-            self.put([Prim('mesh', pts, tris=tris, opacity=0.7)])
+            self.put([Prim('mesh', pts, tris=tris)])
 
     def _sample(self, x):
         """Point or motor -> position."""
@@ -702,20 +705,26 @@ class _Builder:
                 tris=np.concatenate([k + [0, 1, 2], k + [0, 2, 3]])))
 
     def grid(self):
-        n, c = self.opts['clip'], (0.6, 0.6, 0.6)
+        # hairlines whatever lineWidth is, as in ganja
+        c, thin = (0.6, 0.6, 0.6), 0.4 / self.opts['lineWidth']
+        if self.model.d == 3:
+            # ganja: the floor, back and left side of a box
+            for k, t in enumerate(np.linspace(-1, 1, 11)):
+                w = thin * (2.0 if k % 10 == 0 else 1.5 if k == 5 else 1.0)
+                for p in ([[t, -1, -1], [t, -1, 1]], [[-1, -1, t], [1, -1, t]],
+                          [[t, -1, -1], [t, 1, -1]], [[-1, t, -1], [1, t, -1]],
+                          [[-1, -1, t], [-1, 1, t]], [[-1, t, -1], [-1, t, 1]]):
+                    self.prims.append(Prim('polyline', np.array(p, float), c, width=w))
+            return
+        n = self.opts['clip']
         ticks = np.arange(-math.floor(n * 2) / 2, n + 1e-9, 0.5)
-        flat2d = self.model.d == 2
         for t in ticks:
-            for a, b in (([t, -n], [t, n]), ([-n, t], [n, t])):
-                # 2D: the xy plane. 3D: a floor, y being up.
-                ends = [[p[0], p[1], 0] if flat2d else [p[0], -1, p[1]] for p in (a, b)]
-                self.prims.append(Prim('polyline', np.array(ends, float), c,
-                                       width=1.2 if t == 0 else 0.6))
+            for a, b in (([t, -n, 0], [t, n, 0]), ([-n, t, 0], [n, t, 0])):
+                self.prims.append(Prim('polyline', np.array([a, b], float), c,
+                                       width=2 * thin if t == 0 else thin))
         if self.opts['labels']:
             for t in ticks[ticks != 0]:
                 for p in ([t, -0.12, 0], [-0.2, t, 0]):
-                    if not flat2d:
-                        p = [p[0], -1, p[1]]
                     self.prims.append(Prim('text', np.array([p], float), c,
                                            text=f'{t:g}', width=0.6))
 
@@ -757,10 +766,13 @@ def _build(model, subjects, opts):
         b.warnings.append(str(e))
     T = model.turn
     model.view = T @ R, T @ t
+    # A view that only turns is one actor rotating: nothing to rebuild
+    rigid = np.allclose(R @ R.T, np.eye(3), atol=1e-6)
+    model.spin = T @ R if rigid else T
     for p in b.prims:
         if not p.fixed:
-            p.raw = p.pts @ R.T + t
-            p.pts = p.raw @ T.T
+            p.raw = p.pts + t @ R if rigid else p.pts @ R.T + t
+            p.pts = p.raw @ model.spin.T
         p.pts = p.pts + p.offset
     return b.prims, b.warnings
 
@@ -783,13 +795,27 @@ _ORIENT = {
     'ground': np.array([[0, 1, 0], [1, 0, 0], [0, 0, 1]], float),
 }
 
-_LINE_R, _POINT_R = 0.008, 0.03       # math units, as in ganja
+_LINE_R, _POINT_R = 0.012, 0.035       # math units, as in ganja
 
 
 def _linear(rgb, a=1.0):
     """sRGB (hex colours) -> linear, which UE materials expect."""
     return tuple(c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
                  for c in rgb) + (float(a),)
+
+
+def _solid(p, pts, r):
+    """MeshData of a Prim's points in UU; r: its radius."""
+    from ue_math.ue_math_core import MeshData, TubeMeshBuilder
+    if p.kind == 'mesh':
+        return MeshData(pts, p.tris, np.zeros_like(pts))
+    if p.kind == 'point':
+        # _sphere is in right handed math space, pts in Unreal's
+        ball = _sphere(np.zeros(3), r, 12, 7)[0]
+        v = ball.pts * [1, 1, -1] + pts[0]
+        return MeshData(v, ball.tris, np.zeros_like(v))
+    return TubeMeshBuilder(radius=r, sides=6, end_cap='none' if p.kind == 'polyline'
+                           else 'flat').build([tuple(x) for x in pts])
 
 
 def _merge(meshes):
@@ -804,76 +830,99 @@ def _merge(meshes):
     return arrays[1:]
 
 
-class _Sections:
-    """One actor with a ProceduralMeshComponent, a section per colour. Kept from
-    frame to frame: only a section whose triangles changed is made anew."""
+class _Placed:
+    """A factory whose origin is wherever its root actor is right now. Cesium
+    recentres the world on a camera that is far out, which moves every actor at
+    once: positions remembered from before would be wrong.
 
-    GLOW = 0.5                                 # of see-through surfaces
+    (Don't ask GameplayStatics.GetWorldOriginLocation: UnrealEnginePython returns
+    structs, other than vectors and the like, as pointers to memory that is gone.)
+    """
+    root, _origin = None, None
+
+    @property
+    def origin(self):
+        if self.root is not None:
+            try:
+                return self.root.get_actor_location()
+            except Exception:                  # gone (level change)
+                pass
+        return self._origin
+
+    @origin.setter
+    def origin(self, at):
+        self._origin = at
+        if self.root is not None:
+            self.root.set_actor_location(at)
+
+
+class _Sections:
+    """The graph's one actor with geometry: a ProceduralMeshComponent with a section
+    per look (linear colour, opacity, style). Positions in it are relative to the
+    actor. Kept for good; only sections that changed are written."""
+
+    # How much of their colour things have without light: ganja's lines and points
+    # are not lit at all. Translucent faces would be grey on their dark side.
+    GLOW = {'line': 0.5, 'face': 0.25, 'glass': 0.5, 'ball': 0.25}
 
     def __init__(self, factory):
         self.factory = factory
         self.actor = self.comp = None
-        self.have = []                         # (look, vertex count, triangles)
+        self.slots = {}                        # look -> section number
+        self.have = {}                         # look -> (key, vertex count, triangles)
 
     def update(self, groups):
-        """groups: [((linear colour, opacity), vertices, triangles, normals, uvs)].
-        Returns the actor; None when there is nothing to draw."""
+        """groups: {look: (key, build)}, build() -> (vertices, triangles, normals,
+        uvs), only called when the key changed. Returns the actor."""
         from ue_math.plot_components import SectionMesh, make_mid
-        groups = [g for g in groups if len(g[2])]
-        if not groups:
-            self._destroy()
-            return None
         if self.actor is None:
             self._spawn()
-        for i, (look, v, t, n, uv) in enumerate(groups):
-            old = self.have[i] if i < len(self.have) else None
+        for look in [x for x in self.have if x not in groups]:
+            self._clear(look)
+        for look, (key, build) in groups.items():
+            old = self.have.get(look)
+            if old is not None and old[0] == key:
+                continue
+            v, t, n, uv = build()
+            if not len(t):
+                self._clear(look)
+                continue
+            i = self.slots.setdefault(look, len(self.slots))
             arrays = SectionMesh._vectors(v, n, uv)
-            if (old is not None and old[1] == len(v) and old[2] is not None
-                    and np.array_equal(old[2], t)):
+            if old is not None and old[1] == len(v) and np.array_equal(old[2], t):
                 self.comp.UpdateMeshSection(i, *arrays, [], [])
             else:
                 self.comp.CreateMeshSection_LinearColor(
                     i, arrays[0], t.reshape(-1).tolist(), arrays[1], arrays[2],
                     [], [], [], [], [], False)
-            if old is None or old[0] != look:
-                mid = make_mid(self.comp, i, look[0], look[1])
-                if look[1] < 1.0:              # faces away from the light stay colourful
-                    mid.set_material_scalar_parameter('Emissive', self.GLOW)
-            now = (look, len(v), t)
-            if old is None:
-                self.have.append(now)
-            else:
-                self.have[i] = now
-        for i in range(len(groups), len(self.have)):
-            if self.have[i][2] is not None:
-                self.comp.ClearMeshSection(i)
-                self.have[i] = (None, 0, None)
+                rgb, opacity, style = look
+                mid = make_mid(self.comp, i, rgb, opacity)
+                mid.set_material_scalar_parameter('Emissive', self.GLOW[style])
+            self.have[look] = key, len(v), t
         return self.actor
+
+    def _clear(self, look):
+        if self.have.pop(look, None) is not None:
+            self.comp.ClearMeshSection(self.slots[look])
 
     def _spawn(self):
         from unreal_engine.classes import Actor, ProceduralMeshComponent
         from unreal_engine.enums import EComponentMobility
-        self.actor = self.factory.world.actor_spawn(Actor)
-        self.factory._spawned.append(self.actor)
+        f = self.factory
+        self.actor = f.world.actor_spawn(Actor)
+        f._spawned.append(self.actor)
         self.comp = self.actor.add_actor_root_component(ProceduralMeshComponent, 'Graph')
         self.comp.Mobility = EComponentMobility.Movable
-        self.actor.set_actor_location(self.factory.origin)
-
-    def _destroy(self):
-        if self.actor is not None:
-            if self.actor in self.factory._spawned:
-                self.factory._spawned.remove(self.actor)
-            self.actor.actor_destroy()
-        self.actor = self.comp = None
-        self.have = []
+        self.comp.CastShadow = False
+        self.actor.set_actor_location(f.origin)
+        f.root = self.actor
 
 
 class UnrealGraph:
     """A graph in the world. Usable as ``alg.graph(..., graph_widget=UnrealGraph)``.
 
-    Points, segments and labels are actors that get moved on update; everything
-    else (polygons, circles, spheres, surfaces) is one procedural mesh, updated in
-    place and only when it changed.
+    All geometry is in one actor, relative to it, so it can't come apart. Only the
+    labels are actors of their own.
     """
 
     _by_cell = {}                     # at=actor name -> graph, see the docstring
@@ -887,15 +936,15 @@ class UnrealGraph:
         self.warnings: List[str] = []
         self.errors: List[str] = []
         self._seen = set()
-        self._pool = {'point': [], 'segment': [], 'text': []}
-        self._mesh_actor, self._mesh_key, self._sections = None, None, None
+        self._pool = {'point': [], 'text': []}     # what can be dragged, the labels
+        self._mesh_actor, self._sections = None, None
         self._mesh_turn = np.eye(3)
+        self._labels_at = None        # origin when they were placed
         self.tilt = np.eye(3)         # of the whole graph, in the world
         self.handle = None            # plot_interact.GAGraphHandle
         self._ticker = None           # ticker handle, or _HOSTED
         self._since = 0.0             # since the last animation frame
         self.factory = self._make_factory()
-        self._world_origin = self._get_world_origin()
         self._replace_cell_graph()
         self.refresh()
         if self.factory is not None and (
@@ -926,9 +975,11 @@ class UnrealGraph:
         world = self.opts['world'] or get_world()
         if world is None:
             raise RuntimeError('ga_graph: no Unreal world')
-        f = UnrealActorFactory(world, loc if loc is not None else FVector(0, 0, 200),
-                               debug=self.opts['debug'])
-        return f
+
+        class Factory(_Placed, UnrealActorFactory):
+            pass
+        return Factory(world, loc if loc is not None else FVector(0, 0, 200),
+                       debug=self.opts['debug'])
 
     def _replace_cell_graph(self):
         at = self.opts['at']
@@ -954,7 +1005,6 @@ class UnrealGraph:
 
     def refresh(self):
         """Re-evaluate the subjects and redraw."""
-        self._follow_origin()
         prims, self.warnings = _build(self.model, self.subjects, self.opts)
         self.prims = prims
         for w in self.warnings:
@@ -985,10 +1035,12 @@ class UnrealGraph:
             plot_interact.detach_ga(self)
         self.stop()
         if self.factory is not None:
+            at, self.factory.root = self.factory.origin, None
+            self.factory.origin = at
             self.factory.destroy_all()
         for pool in self._pool.values():
             pool.clear()
-        self._mesh_actor = self._mesh_key = self._sections = None
+        self._mesh_actor = self._sections = None
         if UnrealGraph._by_cell.get(self._cell) is self:
             del UnrealGraph._by_cell[self._cell]
 
@@ -1015,65 +1067,65 @@ class UnrealGraph:
         return self._FVector(*map(float, self._uu(p)))
 
     def _radius(self, p: Prim) -> float:
-        r = (_POINT_R * self.opts['pointRadius'] if p.kind == 'point'
-             else _LINE_R * self.opts['lineWidth'])
+        line = _LINE_R * self.opts['lineWidth']
+        # ganja draws points over lines; here they have to be bigger
+        r = max(_POINT_R * self.opts['pointRadius'], 1.6 * line) if p.kind == 'point' else line
         return r * p.width * self._unit
 
     def _draw(self):
         self.errors = []
-        for kind, pool in self._pool.items():
-            wanted = [p for p in self.prims if p.kind == kind]
-            for i, p in enumerate(wanted):
-                if i >= len(pool):
-                    pool.append({'actor': None, 'state': None})
-                self._place(kind, pool[i], p)
-            for slot in pool[len(wanted):]:
-                self._destroy(slot['actor'])
-            del pool[len(wanted):]
-        self._draw_meshes()
+        points, pool = [p for p in self.prims if p.kind == 'point'], self._pool['point']
+        for i, p in enumerate(points):
+            if i >= len(pool):
+                pool.append({'grow': 1.0})
+            pool[i].update(p=p, mv=p.mv)
+        del pool[len(points):]
+        self._draw_meshes()                    # first: makes the root
 
-    def _place(self, kind, slot, p: Prim):
-        state = (tuple(np.round(p.pts.ravel(), 6)), p.color, p.opacity,
-                 p.text, p.width)
-        slot['mv'] = p.mv
-        if slot['state'] == state and not slot.get('moved'):
-            return
-        f, color = self.factory, _linear(p.color, p.opacity)
-        pts = [self._fv(x) for x in p.pts]
-        old = slot['state']
-        same_look = old is not None and old[1:3] + old[4:] == state[1:3] + state[4:]
-        if kind == 'segment':
-            if np.linalg.norm(p.pts[1] - p.pts[0]) * self._unit < 1e-2:
-                self._destroy(slot['actor'])   # too short for a direction
-                slot.update(actor=None, state=state)
-                return
-            if slot['actor'] is not None and same_look:
-                self._move_cylinder(slot['actor'], pts[0], pts[1], self._radius(p))
-            else:
-                self._destroy(slot['actor'])
-                slot['actor'] = f.spawn_cylinder(pts[0], pts[1], self._radius(p), color)
-        elif slot['actor'] is not None and same_look:
-            o = f.origin
-            slot['actor'].set_actor_location(self._FVector(
-                pts[0].x + o.x, pts[0].y + o.y, pts[0].z + o.z))
-            if p.text != old[3]:
-                self._set_text(slot['actor'], p.text)
+        texts, pool = [p for p in self.prims if p.kind == 'text'], self._pool['text']
+        for i, p in enumerate(texts):
+            if i >= len(pool):
+                pool.append({'actor': None, 'state': None, 'since': 0.0})
+            self._place(pool[i], p)
+        for slot in pool[len(texts):]:
+            self._destroy(slot['actor'])
+        del pool[len(texts):]
+        self._labels_at = self._origin()
+
+    def _origin(self) -> np.ndarray:
+        o = self.factory.origin
+        return np.array([o.x, o.y, o.z], float)
+
+    TEXT_EVERY = 0.25                          # seconds between changes of a label
+
+    def _place(self, slot, p: Prim):
+        at, look, old = tuple(np.round(p.pts.ravel(), 6)), (p.color, p.width), slot['state']
+        text = p.text
+        if old is not None and old[1] == look:
+            if text != old[2]:
+                # Text3D builds its glyphs anew, which is slow: not every frame
+                now = time.monotonic()
+                if now - slot['since'] < self.TEXT_EVERY:
+                    text = old[2]
+                else:
+                    self._set_text(slot['actor'], text)
+                    slot['since'] = now
+            if at != old[0] or slot.get('moved'):
+                v, o = self._fv(p.pts[0]), self.factory.origin
+                slot['actor'].set_actor_location(
+                    self._FVector(v.x + o.x, v.y + o.y, v.z + o.z))
         else:
             self._destroy(slot['actor'])
-            if kind == 'point':
-                slot['actor'] = f.spawn_sphere(pts[0], self._radius(p), color)
-                slot['radius'] = self._radius(p)
-            else:
-                slot['actor'] = f.spawn_text(
-                    pts[0], p.text, size=12.0 * self.opts['fontSize'] * p.width,
-                    color=color)
-                if slot['actor'] is not None:
-                    self._color_text(slot['actor'], color)
-        if slot['actor'] is None:
-            self.errors.append(f'could not spawn {kind}')
-        slot.update(state=state, moved=False)
-        if slot['actor'] is not None and kind == 'point':
-            slot['loc'] = slot['actor'].get_actor_location()
+            color = _linear(p.color)
+            slot['actor'] = self.factory.spawn_text(
+                self._fv(p.pts[0]), text, size=12.0 * self.opts['fontSize'] * p.width,
+                color=color)
+            if slot['actor'] is None:
+                self.errors.append('could not spawn text')
+                slot['state'] = None
+                return
+            self._color_text(slot['actor'], color)
+        slot.update(state=(at, look, text), moved=False)
 
     def _set_text(self, actor, text):
         t3d = actor.get_actor_component('Text3DComponent')
@@ -1097,17 +1149,6 @@ class UnrealGraph:
         except Exception as e:
             self.errors.append(f'label colour: {e}')
 
-    def _move_cylinder(self, actor, a, b, radius):
-        """Same transform as UnrealActorFactory.spawn_cylinder."""
-        from unreal_engine import FTransform
-        from unreal_engine.classes import KismetMathLibrary
-        a, b = a + self.factory.origin, b + self.factory.origin
-        rot = KismetMathLibrary.FindLookAtRotation(a, b)
-        rot.pitch += 90
-        length = KismetMathLibrary.Vector_Distance(a, b)
-        actor.set_actor_transform(FTransform((a + b) / 2, rot, self._FVector(
-            radius / 50.0, radius / 50.0, length / 100.0)))
-
     def _destroy(self, actor):
         if actor is None:
             return
@@ -1121,44 +1162,47 @@ class UnrealGraph:
             pass
 
     def _draw_meshes(self):
-        parts = [p for p in self.prims if p.kind in ('mesh', 'polyline')]
-        # Built unturned; turning rotates the actor instead of rebuilding it
-        raw = [p.pts if p.raw is None else p.raw for p in parts]
-        key = [(p.kind, p.color, p.opacity, p.width, r.tobytes(),
-                None if p.tris is None else p.tris.tobytes()) for p, r in zip(parts, raw)]
-        if key == self._mesh_key:
-            self._turn_mesh()
-            return
-        from ue_math.ue_math_core import MeshData, TubeMeshBuilder
-        groups = {}                            # (linear colour, opacity) -> meshes
-        for p, r in zip(parts, raw):
-            pts = r @ _ORIENT[self.opts['orientation']].T * self._unit
-            if p.kind == 'mesh':
-                mesh = MeshData(pts, p.tris, np.zeros_like(pts))
-            else:
-                mesh = TubeMeshBuilder(radius=self._radius(p), sides=6,
-                                       end_cap='none').build([tuple(x) for x in pts])
-            groups.setdefault((_linear(p.color)[:3], p.opacity), []).append(mesh)
+        groups = {}                            # look -> [(key, build MeshData)]
+        points = iter(self._pool['point'])
+        o = _ORIENT[self.opts['orientation']] * self._unit
+        for p in self.prims:
+            if p.kind == 'text':
+                continue
+            grow = next(points)['grow'] if p.kind == 'point' else 1.0
+            raw = p.pts if p.raw is None else p.raw
+            if p.kind == 'segment' and np.linalg.norm(raw[1] - raw[0]) < 1e-4:
+                continue                       # no direction
+            r = 0.0 if p.kind == 'mesh' else self._radius(p) * grow
+            style = ('line' if p.kind != 'mesh' else 'ball' if p.closed else
+                     'glass' if p.opacity < 1 else 'face')
+            # rounded: what only turns must not look changed
+            key = (p.kind, r, self._unit, np.round(raw, 9).tobytes(),
+                   None if p.tris is None else p.tris.tobytes())
+            groups.setdefault((_linear(p.color)[:3], p.opacity, style), []).append(
+                (key, lambda p=p, pts=raw @ o.T, r=r: _solid(p, pts, r)))
         if self._sections is None:
             self._sections = self._make_sections()
         was = self._mesh_actor
         try:
-            self._mesh_actor = self._sections.update(
-                [(look, *_merge(meshes)) for look, meshes in groups.items()])
+            self._mesh_actor = self._sections.update({
+                look: ([k for k, _ in parts],
+                       lambda parts=parts: _merge([b() for _, b in parts]))
+                for look, parts in groups.items()})
         except Exception as e:
             self.errors.append(f'mesh: {e}')
-            print(_P + f'mesh failed: {e}')
+            if repr(e) not in self._seen:      # once, not once per frame
+                self._seen.add(repr(e))
+                print(_P + 'mesh failed:\n' + traceback.format_exc())
         if self._mesh_actor is not was:
             self._mesh_turn = np.eye(3)
         self._turn_mesh()
-        self._mesh_key = key
 
     def _make_sections(self):
         return _Sections(self.factory)
 
     def _turn_mesh(self):
         o = _ORIENT[self.opts['orientation']]
-        turn = self.tilt @ o @ self.model.turn @ o.T
+        turn = self.tilt @ o @ self.model.spin @ o.T
         if self._mesh_actor is None or np.array_equal(turn, self._mesh_turn):
             return
         self._set_axes(self._mesh_actor, turn)
@@ -1189,7 +1233,11 @@ class UnrealGraph:
             due = self.opts['animate'] and self._since >= 0.99 / self.opts['fps']
             if due:
                 self._since = 0.0
-            if self._read_drags() or due:
+            moved = np.abs(self._origin() - self._labels_at).max() > 0.01
+            if moved:                          # the labels follow, whatever moved it
+                for slot in self._pool['text']:
+                    slot['moved'] = True
+            if due or moved:
                 self.refresh()
             return True
         except Exception:
@@ -1198,48 +1246,18 @@ class UnrealGraph:
             self.stop()
             return False
 
-    def _get_world_origin(self):
-        """Where the world's origin is now, as an array."""
-        world = getattr(self.factory, 'world', None)
-        if world is None:
-            return np.zeros(3)
-        from unreal_engine.classes import GameplayStatics
-        o = GameplayStatics.GetWorldOriginLocation(world)
-        return np.array([o.X, o.Y, o.Z], float)
+    def point_at(self, slot) -> np.ndarray:
+        """World position of a point."""
+        return self._origin() + self._uu(slot['p'].pts[0])
 
-    def _follow_origin(self):
-        """Cesium recentres the world on a camera far from its origin: every actor
-        moves at once. That is not a drag, so move the positions kept here too."""
-        now = self._get_world_origin()
-        d = now - self._world_origin
-        if not d.any():
-            return
-        self._world_origin = now
-        o = self.factory.origin                # a new vector: it may be shared
-        self.factory.origin = self._FVector(*map(float, (o.x - d[0], o.y - d[1], o.z - d[2])))
-        for slot in self._pool['point']:
-            was = slot.get('loc')
-            if was is not None:
-                slot['loc'] = self._FVector(*map(float, (
-                    was.x - d[0], was.y - d[1], was.z - d[2])))
-        MOUSE.shift(self, d)
-
-    def _read_drags(self) -> bool:
-        self._follow_origin()
-        moved = False
-        for slot in self._pool['point']:
-            if slot['actor'] is None or slot.get('mv') is None:
-                continue
-            loc, was = slot['actor'].get_actor_location(), slot['loc']
-            if max(abs(loc.x - was.x), abs(loc.y - was.y), abs(loc.z - was.z)) > 0.01:
-                self.model.move_point(slot['mv'], self._math(loc))
-                slot['moved'] = moved = True   # re-place: 2D points stay in plane
-        return moved
+    def grow(self, slot, k):
+        """Show a point k times its size."""
+        slot['grow'] = k
+        self._draw_meshes()
 
     def _drag_to(self, slot, loc):
         """Mouse: put a point at world position *loc* (array)."""
         self.model.move_point(slot['mv'], self._math(self._FVector(*map(float, loc))))
-        slot['moved'] = True
         self.refresh()
 
     def rotate(self, yaw, pitch, right=None):
@@ -1274,15 +1292,10 @@ class UnrealGraph:
 
     def replace_all(self, resized=False):
         """Redraw after the origin, tilt or (resized) scale changed."""
-        for pool in self._pool.values():
-            for slot in pool:
-                slot['moved'] = True
-                if resized:
-                    slot['state'] = None
-        if resized:
-            self._mesh_key = None
-        if self._mesh_actor is not None:
-            self._mesh_actor.set_actor_location(self.factory.origin)
+        for slot in self._pool['text']:
+            slot['moved'] = True
+            if resized:
+                slot['state'] = None
         self.refresh()
 
 
@@ -1386,15 +1399,16 @@ class Mouse:
         pressed, self.was_down = down and not self.was_down, down
         if self.held is not None:
             g, slot = self.held
-            if not down or g not in graphs or slot not in g._pool['point']:
+            if not down or g not in graphs or not any(slot is x for x in g._pool['point']):
                 self.release()
             else:
-                hit = self._on_plane(origin, direction)
+                at = g._origin()               # what is kept is relative to it
+                hit = self._on_plane(origin - at, direction)
                 if hit is not None:
                     new = hit + self.grip
                     if np.abs(new - self.last).max() > 1e-3:
                         self.last = new
-                        g._drag_to(slot, new)
+                        g._drag_to(slot, at + new)
                 return
         if self.turning is not None:
             if down and self.turning in graphs:
@@ -1405,11 +1419,11 @@ class Mouse:
         self._highlight(found)
         if pressed and found is not None:
             g, slot = found
-            at = _loc(slot)
+            at = g.point_at(slot) - g._origin()
             normal = g._plane_normal()
             self.normal = forward if normal is None else normal
             self.point = self.last = at
-            hit = self._on_plane(origin, direction)
+            hit = self._on_plane(origin - g._origin(), direction)
             if hit is not None:
                 self.held, self.grip = found, at - hit
         elif pressed:
@@ -1449,22 +1463,17 @@ class Mouse:
         best, best_score = None, 1.0
         for g in graphs:
             for slot in g._pool['point']:
-                if slot['actor'] is None or slot.get('mv') is None:
+                if slot['mv'] is None:
                     continue
-                v = _loc(slot) - origin
+                v = g.point_at(slot) - origin
                 depth = v @ forward
                 if depth <= 1.0:
                     continue
                 off = np.linalg.norm(v - (v @ direction) * direction)
-                score = off / max(1.5 * slot.get('radius', 0.0), self.TOLERANCE * depth)
+                score = off / max(1.5 * g._radius(slot['p']), self.TOLERANCE * depth)
                 if score < best_score:
                     best, best_score = (g, slot), score
         return best
-
-    def shift(self, g, d):
-        """The world's origin moved by *d* while a point of *g* may be held."""
-        if self.held is not None and self.held[0] is g:
-            self.point, self.last = self.point - d, self.last - d
 
     def release(self):
         self.held = self.turning = None
@@ -1479,23 +1488,11 @@ class Mouse:
 
     def _highlight(self, found):
         old, self.hover = self.hover, found
-        if old is not None and (found is None or old[1] is not found[1]):
-            self._scale(old[1], 1 / self.GROW)
-        if found is not None and (old is None or old[1] is not found[1]):
-            self._scale(found[1], self.GROW)
-
-    @staticmethod
-    def _scale(slot, k):
-        try:
-            s = slot['actor'].get_actor_scale()
-            slot['actor'].set_actor_scale(s * k)
-        except Exception:                      # gone
-            pass
-
-
-def _loc(slot) -> np.ndarray:
-    p = slot['actor'].get_actor_location()
-    return np.array([p.x, p.y, p.z], float)
+        if old is not None and found is not None and old[1] is found[1]:
+            return
+        for x, k in (old, 1.0), (found, self.GROW):
+            if x is not None and any(x[1] is s for s in x[0]._pool['point']):
+                x[0].grow(x[1], k)
 
 
 MOUSE = Mouse()

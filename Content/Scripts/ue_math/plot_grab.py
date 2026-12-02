@@ -187,7 +187,7 @@ def _host(world) -> bool:
 
 
 _failed = False
-_world_origin = None
+_marker = _marker_at = None
 
 
 def world_tick(uobject, dt) -> None:
@@ -265,20 +265,28 @@ def _buttons(pc):
 
 
 def _follow_origin(uobject):
-    """Cesium recentres the world: every actor moves at once."""
-    global _world_origin
-    from unreal_engine.classes import GameplayStatics
-    o = GameplayStatics.GetWorldOriginLocation(uobject.get_world())
-    now = np.array([o.X, o.Y, o.Z], dtype=float)
-    was, _world_origin = _world_origin, now
-    if was is not None and (now != was).any():
+    """Cesium recentres the world: every actor moves at once. Noticed by an actor
+    nobody moves. (Not GameplayStatics.GetWorldOriginLocation: structs returned to
+    Python point to memory that is gone, so now and then it is garbage.)"""
+    global _marker, _marker_at
+    if _marker is None:
+        from unreal_engine.classes import Actor, SceneComponent
+        from unreal_engine.enums import EComponentMobility
+        _marker = uobject.get_world().actor_spawn(Actor)
+        root = _marker.add_actor_root_component(SceneComponent, 'Origin')
+        root.Mobility = EComponentMobility.Movable
+        _marker_at = _array(_marker.get_actor_location())
+        return
+    now = _array(_marker.get_actor_location())
+    d, _marker_at = _marker_at - now, now
+    if d.any():
         for t in _targets:
-            t.origin_shifted(now - was)
+            t.origin_shifted(d)
 
 
 def world_end(uobject) -> None:
-    global _host_actor, _world_origin
-    _host_actor = _world_origin = None
+    global _host_actor, _marker
+    _host_actor = _marker = None
     _targets.clear()
     GRAB.release()
     TOOLTIP.destroy()

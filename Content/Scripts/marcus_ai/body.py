@@ -14,11 +14,16 @@ import math
 import random
 
 from marcus_ai import animations as A
+from marcus_ai import gaze as G
 from marcus_ai import voice
 
 WALK_SPEED = 110.0          # UU/s at scale 1
 TURN_SPEED = 160.0          # degrees/s
 PLAYER_GAP = 170.0          # how close he walks to the player
+LOOK_SPEED = 8.0            # how fast head and eyes follow, per second
+TILT_SIGN = -1.0            # roll that tilts his head up (checked in renders)
+# Clips that move his head about too much to look anywhere
+NO_LOOK = ('Fly', 'ResultStart', 'StandFlying', 'Warp', 'GoodbyeWarp', 'SofaSleep')
 SOFT = (None,) + A.TALK + A.FIDGETS      # gestures that walking cuts short
 BLENDED = '/Game/Models/marcus/ABP_marcus.ABP_marcus_C'
 
@@ -207,6 +212,8 @@ class Body:
         self._warp = None               # (seconds left, place)
         self._morphs = {}
         self.face_player = False
+        self.gaze = None                # (x, y, z) to look at; None: the player
+        self._look = [0.0, 0.0, 0.0, 0.0]   # head side, head up, eyes side, eyes up
 
     # PLACE
 
@@ -267,11 +274,40 @@ class Body:
             if abs(w - self._morphs.get(name, 0.0)) > 0.004:
                 self._morphs[name] = w
                 self.mesh.SetMorphTarget(name, w, True)
+        self._aim(dt)
         want = A.lift(self.mind.clip or A.IDLE)
         if abs(want - self.lift) > 0.5:
             self.lift += (want - self.lift) * min(1.0, dt * 5)
             self.mesh.set_relative_location(self._v(0, 0, self.lift))
         return ended
+
+    def _aim(self, dt):
+        """Turn head and eyes (ABP_marcus's HeadTurn and EyeTurn) to self.gaze."""
+        if not self.blends:
+            return
+        want = [0.0, 0.0, 0.0, 0.0]
+        clip = self.mind.clip or ''
+        if not clip.startswith(NO_LOOK):
+            try:
+                target = self.gaze or tuple(getattr(self.player()[0], k) for k in 'xyz')
+            except Exception:
+                target = None
+            if target is not None:
+                head = self.mesh.GetSocketLocation('Head')
+                side, up = G.aim(target[0] - head.x, target[1] - head.y, target[2] - head.z,
+                                 self.actor.get_actor_rotation().yaw)
+                (hs, hu), (es, eu) = G.share(side, up)
+                want = [hs, hu, es, eu]
+        k = min(1.0, dt * LOOK_SPEED)
+        self._look = [a + (b - a) * k for a, b in zip(self._look, want)]
+        hs, hu, es, eu = self._look
+        from unreal_engine import FRotator
+        inst = self.mesh.GetAnimInstance()
+        try:
+            inst.HeadTurn = FRotator(TILT_SIGN * hu, 0.0, hs)    # (roll, pitch, yaw)
+            inst.EyeTurn = FRotator(TILT_SIGN * eu, 0.0, es)
+        except Exception:
+            self.blends = self.blends and hasattr(inst, 'HeadTurn')
 
     def _play(self, clip, loop):
         anim = self.anims.get(clip)
@@ -315,6 +351,14 @@ class Body:
                     z = self.ground(x, y, here.z)
                     z = here.z + max(-200 * dt, min(200 * dt, z - here.z))
                     self.actor.set_actor_location(self._v(x, y, z))
+        elif self.gaze and self.face_player:
+            # Turn only as far as the head can't, a little more to be sure
+            want = math.degrees(math.atan2(self.gaze[1] - here.y, self.gaze[0] - here.x))
+            _, off = turn(rot.yaw, want, 0)
+            if abs(off) < G.BODY_TURN:
+                want = None
+            else:
+                want -= math.copysign(G.BODY_TURN - 10.0, off)
         elif self.face_player:
             try:
                 loc, _ = self.player()

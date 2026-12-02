@@ -111,5 +111,56 @@ C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Intermediate\Bui
 C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Source/Text3D/Private/Text3DCharacterTransform.cpp
 C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Source\Text3D\Public\Text3DCharacterTransform.h
 C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Intermediate\Build\Win64\UE4Editor\Inc\Text3D\Text3DCharacterTransform.generated.h
-C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Source/Text3D/Private/Text3DPrivate.cpp
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Source/Text3D/Private/Text3DComponent.cpp
 C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Source\Text3D\Private\TextShaper.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Source\Text3D\Private\Text3DEngineSubsystem.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Intermediate\Build\Win64\UE4Editor\Inc\Text3D\Text3DEngineSubsystem.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\Components/BoxComponent.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\Components/ShapeComponent.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\ShapeComponent.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\BoxComponent.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\Engine/Font.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Engine\Classes\Engine/FontImportOptions.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\FontImportOptions.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\SlateCore\Public\Fonts/FontProviderInterface.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\SlateCore\FontProviderInterface.generated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\Engine\Font.generated.h
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Source/Text3D/Private/Text3DEngineSubsystem.cpp
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Source/Text3D/Private/Text3DPrivate.cpp
+C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Source/Text3D/Private/TextShaper.cpp
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-blob.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-common.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-buffer.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-common.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-unicode.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-common.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-font.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-common.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-face.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-common.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-blob.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-set.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-common.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-common.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-deprecated.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-common.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-unicode.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-font.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-set.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-face.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-font.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-map.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-common.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-set.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-shape.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-common.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-buffer.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-font.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-shape-plan.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-common.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-font.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-unicode.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-version.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-common.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb-ft.h

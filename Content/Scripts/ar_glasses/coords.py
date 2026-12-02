@@ -74,6 +74,16 @@ def yaw_only(q):
     return (0.0, 0.0, math.sin(half), math.cos(half))
 
 
+def amplified(q, yaw_gain=1.0, pitch_gain=1.0, pitch_offset=0.0):
+    """An Unreal rotation with its yaw and pitch multiplied, and pitch_offset
+    degrees added to the pitch (clamped to straight up or down). Roll and the
+    horizon stay as they are. With a whole-number yaw_gain, turning all the
+    way round stays smooth."""
+    roll, pitch, yaw = to_rotator(q)
+    pitch = max(-90.0, min(90.0, pitch * pitch_gain + pitch_offset))
+    return from_rotator(roll, pitch, yaw * yaw_gain)
+
+
 def to_rotator(q):
     """(roll, pitch, yaw) in degrees, the argument order of UEP's FRotator.
     The same as FQuat::Rotator, which UEP doesn't expose."""

@@ -5,15 +5,15 @@ OFFLINE  plain Python, no Unreal (in Content/Scripts):
     python -m ue_math.test_ga_graph
 
 The Unreal view is exercised against a fake factory (FakeView): this checks the
-pooling, dragging and coordinate logic, not that Unreal itself draws anything.
+sections, dragging and coordinate logic, not that Unreal itself draws anything.
 
 RENDER  draws the examples in Unreal and checks the pixels.
 Each graph is spawned in a game world and photographed with a SceneCapture2D that
 sees nothing else. Checked against where ga_graph's scene says things are:
 
-    points, lines   each one alone: in the right place, in exactly its colour
     labels          each one alone: next to its anchor, in exactly its colour
-    meshes          polygons, planes, spheres, circles, grid: covered with pixels
+    geometry        points, lines, polygons, planes, spheres, circles, grid: all
+                    there; points in their colour
     dragging        moving point A redraws what depends on it
     animation       the picture changes between two moments
     shading         tubes facing the light are bright, planes have two sides
@@ -259,7 +259,7 @@ class GanjaExamples(unittest.TestCase):
         np.testing.assert_allclose(plane.pts @ [1, 1, -1], 1, atol=1e-6)
         np.testing.assert_allclose(np.linalg.norm(sphere.pts, axis=1), 1, atol=1e-6)
         self.assertEqual((plane.color, sphere.color), ((0, 0x88 / 255, 0), (0, 0, 1)))
-        self.assertEqual(sphere.opacity, 0.2)          # 0xE0 alone would be 0.12
+        self.assertEqual(sphere.opacity, 0.45)         # 0xE0 alone would be 0.12
 
     # ganja.js, coefficients of each subject of the project / reject example
     PROJECT = {
@@ -452,7 +452,7 @@ class FakeActor:
     axes = np.eye(3)
 
 
-class FakeFactory:
+class FakeFactory(ga_graph._Placed):
     def __init__(self):
         self.origin, self._spawned = Vec(100, 0, 0), []
 
@@ -461,9 +461,10 @@ class FakeFactory:
         self._spawned.append(a)
         return a
 
-    def spawn_sphere(self, p, r, c): return self._add(p)
-    def spawn_cylinder(self, a, b, r, c): return self._add(a)
-    def spawn_text(self, p, t, size, color): return self._add(p)
+    def spawn_text(self, p, t, size, color):
+        a = self._add(p)
+        a.text = t
+        return a
 
     def destroy_all(self):
         for a in self._spawned:
@@ -483,14 +484,21 @@ class FakeSections(ga_graph._Sections):
     """The real logic over a fake component; looks: what make_mid was asked for."""
     def __init__(self, factory):
         super().__init__(factory)
-        self.looks, self.groups = {}, []
+        self.looks, self.groups, self.built = {}, {}, {}
 
     def _spawn(self):
         self.actor, self.comp = self.factory._add(Vec()), FakeComponent()
+        self.factory.root = self.actor
 
     def update(self, groups):
         from ue_math import plot_components as pc
-        self.groups = groups
+        self.groups = {look: key for look, (key, _) in groups.items()}
+        def kept(look, build):
+            def f():
+                self.built[look] = build()
+                return self.built[look]
+            return f
+        groups = {look: (key, kept(look, build)) for look, (key, build) in groups.items()}
         saved = pc.make_mid, pc.SectionMesh._vectors
         def make_mid(comp, i, color, opacity):
             self.looks[i] = color, opacity
@@ -510,20 +518,13 @@ class FakeView(UnrealGraph):
     def _make_sections(self):
         return FakeSections(self.factory)
 
-    world_origin = (0., 0, 0)
-
-    def _get_world_origin(self):
-        return np.array(self.world_origin, float)
+    TEXT_EVERY = 0.0
 
     def _color_text(self, actor, color):
         actor.color = color
 
     def _set_axes(self, actor, m):
         actor.axes = m
-
-    def _move_cylinder(self, actor, a, b, radius):
-        o = self.factory.origin
-        actor.loc = Vec(a.x + o.x, a.y + o.y, a.z + o.z)
 
     def _make_factory(self):
         self._FVector = Vec
@@ -563,22 +564,17 @@ class View(unittest.TestCase):
                 (C3, up(C3, 0, 0, 0), up(C3, 1, 0, 0), {})):
             g = self.view(alg, A, B, lambda: [A, B], A, **kw)
             self.assertIsNotNone(g._ticker)
-            actor = g._pool['point'][1]['actor']
-            actor.set_actor_location(g_loc(g, (1.5, 0.5, 0)))
-            self.assertTrue(g._tick(0))
+            g._drag_to(g._pool['point'][1], g_at(g, (1.5, 0.5, 0)))
             np.testing.assert_allclose(g.model.position(B), [1.5, .5, 0], atol=1e-9)
             seg = [p for p in g.prims if p.kind == 'segment'][0]
             np.testing.assert_allclose(seg.pts[1], [1.5, .5, 0], atol=1e-9)
-            self.assertFalse(g._read_drags())      # settled
 
     def test_2d_point_stays_in_plane(self):
         A = pt2(0, 0)
         g = self.view(P2, A)
         slot = g._pool['point'][0]
-        slot['actor'].set_actor_location(g_loc(g, (0, 0, .7)))
-        g._tick(0)
-        self.assertAlmostEqual(slot['actor'].loc.x, g.factory.origin.x)
-        self.assertFalse(g._read_drags())
+        g._drag_to(slot, g_at(g, (.2, 0, .7)))
+        np.testing.assert_allclose(g.point_at(slot), g_at(g, (.2, 0, 0)))
 
     def test_function_results_are_not_draggable(self):
         g = self.view(P2, lambda: pt2(0, 0), 0xFF)
@@ -614,41 +610,65 @@ class View(unittest.TestCase):
             self.aim(g, m, (0, 1, 0), False)               # let go
             self.aim(g, m, (0, 1.5, 0), False)
             np.testing.assert_allclose(g.model.position(B), [1.5, .5, 0], atol=1e-6)
-            self.assertFalse(g._read_drags())
 
     def shift_world(self, g, *d):
         """What UWorld::SetNewWorldOrigin does"""
-        g.world_origin = tuple(np.add(g.world_origin, d))
         for a in g.factory._spawned:
             a.loc = Vec(a.loc.x - d[0], a.loc.y - d[1], a.loc.z - d[2])
 
-    def test_recentred_world_is_not_a_drag(self):
+    def test_recentred_world_moves_nothing(self):
         """Cesium moves the world's origin to a camera that is far away."""
-        for make in ga_graph.EXAMPLES.values():
+        for name, make in ga_graph.EXAMPLES.items():
             alg, subjects, opts = make()
+            if name == 'pga3d_distances_and_angles':
+                alg, subjects, opts = make(clock=lambda: 1.2)
             g = self.view(alg, *subjects, **opts)
-            g.opts['animate'] = False                # the same picture twice
-            g._tick(0)
             before = [a.loc for a in g.factory._spawned]
-            pts = [g.model.position(s['mv']) for s in g._pool['point'] if s.get('mv')]
-            self.shift_world(g, 100, 43000, -300)
-            g._tick(0)
-            self.assertEqual(g.factory.origin.y, -43000)
+            slots = [s for s in g._pool['point'] if s['mv'] is not None]
+            pts, made = [g.model.position(s['mv']) for s in slots], len(g._sections.comp.created)
+            shift = np.zeros(3)
+            for d in (100, 43000, -300), (7, -11, 13), (0, 500, 0):
+                self.shift_world(g, *d)
+                shift += d
+                g._tick(1)
+            self.assertEqual(g.factory.origin.y, -shift[1])
             for a, was in zip([a.loc for a in g.factory._spawned], before):
                 np.testing.assert_allclose([a.x, a.y, a.z],
-                                           [was.x - 100, was.y - 43000, was.z + 300])
-            for s, was in zip([s for s in g._pool['point'] if s.get('mv')], pts):
+                                           np.array([was.x, was.y, was.z]) - shift, atol=1e-5)
+            for s, was in zip(slots, pts):
                 np.testing.assert_allclose(g.model.position(s['mv']), was)
-            self.assertFalse(g._read_drags())
+            self.assertEqual(g._sections.comp.updated, [])
+            self.assertEqual(len(g._sections.comp.created), made)
+
+    def test_moved_actor_takes_the_labels_along(self):
+        g = self.view(P3, pt3(1, 0, 0), 'x')
+        label = g._pool['text'][0]['actor']
+        was = label.loc
+        root = g._mesh_actor
+        root.loc = Vec(root.loc.x, root.loc.y + 70, root.loc.z)        # gizmo
+        g._tick(0)
+        self.assertAlmostEqual(label.loc.y, was.y + 70)
 
     def test_redraw_after_recentring(self):
         """refresh() alone, as for a graph that isn't live"""
         x = [0.]
-        g = self.view(P3, lambda: [pt3(x[0], 0, 0)], 0xFF)
+        g = self.view(P3, lambda: pt3(x[0], 0, 0), 'x')
         self.shift_world(g, 0, 43000, 0)
         x[0] = 1.
         g.refresh()
-        self.assertAlmostEqual(g._pool['point'][0]['actor'].loc.y, 100 - 43000)
+        self.assertAlmostEqual(g.point_at(g._pool['point'][0])[1], 100 - 43000)
+        self.assertAlmostEqual(g._pool['text'][0]['actor'].loc.y, 106 - 43000)
+
+    def test_one_actor_has_all_geometry(self):
+        for name, make in ga_graph.EXAMPLES.items():
+            alg, subjects, opts = make()
+            if name == 'pga3d_distances_and_angles':     # not when a segment is a point
+                alg, subjects, opts = make(clock=lambda: 1.2)
+            g = self.view(alg, *subjects, **opts)
+            labels = [s['actor'] for s in g._pool['text']]
+            self.assertEqual(g.factory._spawned, [g._mesh_actor] + labels)
+            drawn = sum(len(k) for k in g._sections.groups.values())
+            self.assertEqual(drawn, sum(p.kind != 'text' for p in g.prims))
 
     def test_recentring_while_dragging(self):
         A = pt3(0, 0, 0)
@@ -705,8 +725,17 @@ class View(unittest.TestCase):
         self.aim(g, m, (0, 0, 0), False)
         self.aim(g, m, (0, 0, 0), True)
         self.aim(g, m, (.5, .25, 0), True)
-        loc, want = g._pool['point'][0]['actor'].loc, g_loc(g, (.5, .25, 0))
-        np.testing.assert_allclose([loc.x, loc.y, loc.z], [want.x, want.y, want.z], atol=1e-4)
+        np.testing.assert_allclose(g.point_at(g._pool['point'][0]), g_at(g, (.5, .25, 0)),
+                                   atol=1e-4)
+
+    def test_point_under_the_mouse_grows(self):
+        g, m = self.view(P3, pt3(0, 0, 0)), ga_graph.Mouse()
+        size = lambda: np.ptp(list(g._sections.built.values())[0][0], axis=0).max()
+        small = size()
+        self.aim(g, m, (0, 0, 0), False)
+        self.assertAlmostEqual(size(), small * m.GROW, 5)
+        self.aim(g, m, (1, 1, 0), False)
+        self.assertAlmostEqual(size(), small, 5)
 
     def test_mouse_survives_a_shrinking_graph(self):
         pts = [pt2(0, 0), pt2(1, 0)]
@@ -725,7 +754,6 @@ class View(unittest.TestCase):
                            (V3, V3.vector([0, 0, 1]), {}),
                            (P3, pt3(0, 0, 1), {'orientation': 'ground'})):
             g, m = self.view(alg, A, **kw), ga_graph.Mouse()
-            was = g._pool['point'][-1]['actor'].get_actor_location()
             self.aim_world(g, m, (0, 60, 60), True)
             self.assertIs(m.turning, g)
             self.aim_world(g, m, (0, 100, 60), True)
@@ -780,7 +808,8 @@ class View(unittest.TestCase):
         g.rotate(.4, .3)
         g.rotate(-.1, .5)
         self.assertIs(g._mesh_actor, actor)
-        self.assertEqual((len(g._sections.comp.created), g._sections.comp.updated), (1, []))
+        self.assertEqual(len(g._sections.comp.created), 1)
+        self.assertEqual(g._sections.comp.updated, [])
         p = [p for p in g.prims if p.kind == 'mesh'][0]
         unturned = p.raw @ ga_graph._ORIENT['wall'].T
         np.testing.assert_allclose(unturned @ actor.axes.T,
@@ -805,8 +834,7 @@ class View(unittest.TestCase):
             self.aim_world(g, m, (0, 0, 0), True)
             self.assertIsNone(m.turning)
             self.aim_world(g, m, (0, 50, 25), True)
-            loc, o = g._pool['point'][0]['actor'].loc, g.factory.origin
-            np.testing.assert_allclose([loc.x - o.x, loc.y - o.y, loc.z - o.z],
+            np.testing.assert_allclose(g.point_at(g._pool['point'][0]) - g._origin(),
                                        [0, 50, 25], atol=1e-4)
 
     def test_turn_composes_with_an_animated_camera(self):
@@ -864,25 +892,29 @@ class View(unittest.TestCase):
         pr = draw(C3, 0xE0FFFFFF, up(C3, 1, 0, 0) ^ up(C3, -1, 0, 0) ^
                   up(C3, 0, 1, 0) ^ up(C3, 0, 0, 1))
         self.assertEqual([(p.kind, p.opacity) for p in pr],
-                         [('mesh', 0.2)] + [('polyline', 1.0)] * 3)
+                         [('mesh', 0.45)] + [('polyline', 1.0)] * 3)
         for p in pr:
             np.testing.assert_allclose(np.linalg.norm(p.pts, axis=1), 1, atol=1e-6)
+        self.assertEqual(pr[0].color, (1, 1, 1))             # a white ball's outline
+        self.assertTrue(all(p.color[0] < .5 for p in pr[1:]))        # shows on white
 
     def test_animation_reuses_actors(self):
         t = [0.0]
         g = self.view(P3, lambda: [pt3(t[0], 0, 0), 'p'], animate=True)
-        before = [s['actor'] for k in ('point', 'text') for s in g._pool[k]]
+        before = list(g.factory._spawned)
         t[0] = 1.0
         g._tick(1)
-        self.assertEqual(before, [s['actor'] for k in ('point', 'text') for s in g._pool[k]])
-        self.assertAlmostEqual(before[0].loc.y, 100)     # math x -> UE +Y
+        self.assertEqual(before, g.factory._spawned)
+        np.testing.assert_allclose(g.point_at(g._pool['point'][0]), [100, 100, 0])
 
     def test_shrinking_scene_removes_actors(self):
         n = [5]
-        g = self.view(P2, lambda: [pt2(i, 0) for i in range(n[0])], animate=True)
+        g = self.view(P2, lambda: [x for i in range(n[0]) for x in (pt2(i, 0), 'x')],
+                      animate=True)
         n[0] = 2
         g._tick(1)
-        self.assertEqual(len(g.factory._spawned), 2)
+        self.assertEqual(len(g.factory._spawned), 1 + 2)
+        self.assertEqual(len(g._pool['point']), 2)
 
     def test_mesh_rebuilt_only_on_change(self):
         s = [1.0]
@@ -910,7 +942,11 @@ class View(unittest.TestCase):
             g._tick(1)
             self.assertEqual((g.warnings, g.errors), ([], []))
         self.assertEqual(g.factory._spawned, actors)
-        self.assertEqual(len(comp.created), made)
+        # [A, B+E] shrinks to nothing and comes back, nothing else is made anew
+        self.assertLess(len(comp.created) - made, 6)
+        grid = g._sections.slots[next(
+            x for x in g._sections.slots if np.allclose(x[0], ga_graph._linear((.6,) * 3)[:3]))]
+        self.assertNotIn(grid, [i for i, _ in comp.updated])     # the camera turns the actor
         texts = [p.text for p in g.prims if p.kind == 'text']
         for text, slot in zip(texts, g._pool['text']):
             self.assertIn(getattr(slot['actor'], 'text', text), texts)
@@ -921,26 +957,25 @@ class View(unittest.TestCase):
         quad = tri + [pt2(-1, 0)]
         scene = [[0xFF0000, tri, 0x0000FF, tri]]
         g = self.view(P2, lambda: scene[0], animate=True)
-        comp = g._sections.comp
-        self.assertEqual(g._sections.looks[0][0], (1, 0, 0))
+        comp, looks = g._sections.comp, g._sections.looks
+        self.assertEqual((looks[0][0], looks[1][0]), ((1, 0, 0), (0, 0, 1)))
         scene[0] = [0xFF0000, quad, 0x00FF00, tri]       # new shape, new colour
         g._tick(1)
-        self.assertEqual(comp.created, [(0, 3), (1, 3), (0, 4)])
-        self.assertEqual(comp.updated, [(1, 3)])
-        self.assertEqual(g._sections.looks[1][0], (0, 1, 0))
+        self.assertEqual(comp.created, [(0, 3), (1, 3), (0, 4), (2, 3)])
+        self.assertEqual((comp.updated, comp.cleared), ([], [1]))
+        self.assertEqual(looks[2][0], (0, 1, 0))
         scene[0] = [0xFF0000, quad]
         g._tick(1)
-        self.assertEqual(comp.cleared, [1])
-        scene[0] = [0xFF0000, quad, 0x00FF00, tri]
+        self.assertEqual(comp.cleared, [1, 2])
+        scene[0] = [0xFF0000, quad, 0x0000FF, tri]
         g._tick(1)
-        self.assertEqual(comp.created[-1], (1, 3))
-        self.assertEqual(g._sections.looks[1][0], (0, 1, 0))
+        self.assertEqual(comp.created[-1], (1, 3))       # its old section
 
-    def test_update_to_no_meshes_clears_mesh(self):
+    def test_update_to_nothing_clears_the_sections(self):
         g = self.view(P2, [pt2(0, 0), pt2(1, 0), pt2(0, 1)], 0xFF)
-        g.update(pt2(0, 0), 0xFF)
-        self.assertIsNone(g._mesh_actor)
-        self.assertEqual(len(g.factory._spawned), 1)
+        g.update(0xFF)
+        self.assertEqual(g._sections.have, {})
+        self.assertEqual(g.factory._spawned, [g._mesh_actor])
 
     def test_failing_tick_stops(self):
         boom = []
@@ -981,11 +1016,9 @@ class View(unittest.TestCase):
         """What you drop is where it stays, also when the graph is turned."""
         A = pt3(0, 0, 0)
         g = self.view(P3, A, h=.6, p=-.15)
-        target = g_loc(g, (.3, .4, .5))
-        g._pool['point'][0]['actor'].set_actor_location(target)
-        g._tick(0)
-        loc = g._pool['point'][0]['actor'].loc
-        np.testing.assert_allclose([loc.x, loc.y, loc.z], [target.x, target.y, target.z])
+        target = g_at(g, (.3, .4, .5))
+        g._drag_to(g._pool['point'][0], target)
+        np.testing.assert_allclose(g.point_at(g._pool['point'][0]), target)
         self.assertFalse(np.allclose(g.model.position(A), [.3, .4, .5]))
 
     def test_points_and_lines_example_is_draggable(self):
@@ -993,8 +1026,7 @@ class View(unittest.TestCase):
         g = self.view(alg, *subjects, **opts)
         before = [p.pts.copy() for p in g.prims if p.kind == 'segment']
         slot = next(s for s in g._pool['point'] if s['mv'] is not None)
-        slot['actor'].set_actor_location(g_loc(g, (.5, .5, .5)))
-        g._tick(0)
+        g._drag_to(slot, g_at(g, (.5, .5, .5)))
         after = [p.pts for p in g.prims if p.kind == 'segment']
         self.assertFalse(all(np.allclose(a, b) for a, b in zip(before, after)))
 
@@ -1007,22 +1039,37 @@ class View(unittest.TestCase):
         sphere = (up(C3, 1, 0, 0) ^ up(C3, -1, 0, 0) ^ up(C3, 0, 1, 0) ^ up(C3, 0, 0, 1))
         g = self.view(C3, 0xFF0000, up(C3, 0, 0, 0) ^ up(C3, 1, 1, 0) ^ up(C3, 0, 2, 0),
                       0xE0FF0000, sphere, sphere)
-        groups = g._sections.groups
+        built = g._sections.built
         # opaque red: the circle and the spheres' outlines; translucent: the spheres
-        self.assertEqual([x[0] for x in groups], [((1, 0, 0), 1.0), ((1, 0, 0), 0.2)])
-        r = np.linalg.norm(groups[1][1], axis=1)
-        np.testing.assert_allclose(r, 100, atol=1e-6)           # vertices, in UU
-        out = (groups[1][1] * groups[1][3]).sum(axis=1)
-        self.assertGreater((out > 0).mean(), .99)               # normals point out
+        self.assertEqual([x[:2] for x in built], [((1, 0, 0), 1.0), ((1, 0, 0), 0.45)])
+        v, _, n, _ = list(built.values())[1]
+        np.testing.assert_allclose(np.linalg.norm(v, axis=1), 100, atol=1e-6)     # UU
+        self.assertGreater(((v * n).sum(axis=1) > 0).mean(), .99)   # normals point out
+
+    def test_points_and_segments_are_solid(self):
+        g = self.view(P3, 0xFF, pt3(1, 0, 0), [pt3(0, 0, 0), pt3(0, 1, 0)])
+        (v, t, n, _), = g._sections.built.values()
+        near = lambda p, r: np.linalg.norm(v - p, axis=1) < r + 1e-6
+        ball = near([0, 100, 0], g._radius(g.prims[0]))
+        self.assertGreater(ball.sum(), 30)
+        self.assertGreater((((v - [0, 100, 0]) * n).sum(axis=1)[ball] > 0).mean(), .97)  # poles
+        rod = v[~ball]
+        np.testing.assert_allclose(rod[:, 2].min(), 0, atol=1e-6)
+        np.testing.assert_allclose(rod[:, 2].max(), 100, atol=1e-6)
+        self.assertLess(np.hypot(rod[:, 0], rod[:, 1]).max(), 1.3)
 
     def test_scale_is_zoom(self):
         g = self.view(P2, pt2(1, 0), scale=1)
-        self.assertAlmostEqual(g._pool['point'][0]['actor'].loc.y, 100)
+        np.testing.assert_allclose(g.point_at(g._pool['point'][0]), [100, 100, 0])
 
 
 def g_loc(g, p):
     u, o = g._uu(np.array(p, float)), g.factory.origin
     return Vec(u[0] + o.x, u[1] + o.y, u[2] + o.z)
+
+
+def g_at(g, p):
+    return g._origin() + g._uu(np.array(p, float))
 
 
 # RENDER TESTS (in Unreal)
@@ -1128,59 +1175,60 @@ def check_color(img, mask, color, what, problems):
         problems.append(f'{what}: colour {got.astype(int)} instead of {want.astype(int)}')
 
 
-def check_pooled(cam, g, problems):
-    """Points, segments and labels, each photographed alone."""
+def check_labels(cam, g, problems):
+    """Each label photographed alone: next to its anchor, in exactly its colour."""
     n = 0
-    for kind in ('point', 'segment', 'text'):
-        prims = [p for p in g.prims if p.kind == kind]
-        if len(prims) != len(g._pool[kind]):
-            problems.append(f'{len(g._pool[kind])} {kind} actors for {len(prims)} subjects')
-        for i, (p, slot) in enumerate(zip(prims, g._pool[kind])):
-            what = f'{kind} {i} {p.text}'.strip()
-            xy = project(g, p.pts)
-            if kind == 'segment':
-                t = np.linspace(0.05, 0.95, 9)[:, None]
-                xy = project(g, p.pts[0] + t * (p.pts[1] - p.pts[0]))
-            if np.isnan(xy).all():
-                continue
-            n += 1
-            img = cam.picture([slot['actor']], BASE_COLOR)
-            mask = cam.mask(img, BASE_COLOR)
-            if not mask.any():
-                problems.append(f'{what}: not visible')
-                continue
-            if kind == 'text':
-                # glyphs start at the anchor and extend to the right
-                ys, xs = np.nonzero(mask)
-                size = 0.5 * g._unit * F / DISTANCE * g.opts['fontSize']
-                if not (abs(xs.min() - xy[0, 0]) < size and
-                        ys.min() - size < xy[0, 1] < ys.max() + size):
-                    problems.append(
-                        f'{what}: at x {xs.min()}..{xs.max()} y {ys.min()}..{ys.max()}, '
-                        f'anchor {xy[0].round()}')
-            else:
-                c = coverage(mask, xy)
-                if c < 1:
-                    problems.append(f'{what}: {c:.0%} where it should be')
-                if kind == 'point':
-                    ys, xs = np.nonzero(mask)
-                    off = np.hypot(xs.mean() - xy[0, 0], ys.mean() - xy[0, 1])
-                    if off > 2:
-                        problems.append(f'{what}: {off:.1f} px off')
-            check_color(img, mask, p.color, what, problems)
+    prims = [p for p in g.prims if p.kind == 'text']
+    if len(prims) != len(g._pool['text']):
+        problems.append(f"{len(g._pool['text'])} label actors for {len(prims)} labels")
+    for p, slot in zip(prims, g._pool['text']):
+        what = f'label {p.text}'
+        xy = project(g, p.pts)
+        if np.isnan(xy).all():
+            continue
+        n += 1
+        img = cam.picture([slot['actor']], BASE_COLOR)
+        mask = cam.mask(img, BASE_COLOR)
+        if not mask.any():
+            problems.append(f'{what}: not visible')
+            continue
+        # glyphs start at the anchor and extend to the right
+        ys, xs = np.nonzero(mask)
+        size = 0.5 * g._unit * F / DISTANCE * g.opts['fontSize']
+        if not (abs(xs.min() - xy[0, 0]) < size and
+                ys.min() - size < xy[0, 1] < ys.max() + size):
+            problems.append(f'{what}: at x {xs.min()}..{xs.max()} y {ys.min()}..{ys.max()}, '
+                            f'anchor {xy[0].round()}')
+        check_color(img, mask, p.color, what, problems)
     return n
 
 
 def check_meshes(cam, g, problems):
-    """Polygons, planes, spheres, circles and the grid share one actor."""
-    parts = [p for p in g.prims if p.kind in ('mesh', 'polyline')]
+    """All geometry is one actor: everything there, points in their colour."""
+    parts = [p for p in g.prims if p.kind != 'text']
     if not parts:
         return 0
     img, bare = cam.picture([g._mesh_actor]), cam.picture([])
     mask = cam.mask(img, FINAL, threshold=2)
+    base = cam.picture([g._mesh_actor], BASE_COLOR)
     n = 0
     for i, p in enumerate(parts):
         what = f'{p.kind} {i} {tuple(round(c * 255) for c in p.color)}'
+        if p.kind == 'point':
+            xy = project(g, p.pts)
+            if np.isnan(xy).any():
+                continue
+            n += 1
+            x, y = xy[0].round().astype(int)
+            if not hit(mask, xy[0], 1):
+                problems.append(f'{what}: not drawn')
+            else:
+                # what is in front of it, a sphere around it included, may hide it
+                got = base[y - 1:y + 2, x - 1:x + 2].reshape(-1, 3).astype(int)
+                known = np.round(np.array([q.color for q in parts]) * 255)
+                if not (np.abs(got[:, None] - known[None]).max(axis=2) <= 6).any():
+                    problems.append(f'{what}: colour {base[y, x]}, of nothing drawn')
+            continue
         if p.kind == 'mesh':
             xy = project(g, p.pts[p.tris].mean(axis=1))        # triangle centres
         elif len(p.pts) == 2:
@@ -1196,7 +1244,7 @@ def check_meshes(cam, g, problems):
             seen = np.abs(img[q[:, 1], q[:, 0]].astype(int) - bare[q[:, 1], q[:, 0]]).max(axis=1)
             if np.median(seen) < 12:
                 problems.append(f'{what}: barely visible, differs by {np.median(seen)}')
-        if c < (0.95 if p.kind == 'mesh' else 0.75):           # thin lines alias
+        if c < (0.95 if p.kind == 'mesh' else 0.4 if p.width < 1 else 0.75):  # thin lines alias
             problems.append(f'{what}: only {c:.0%} drawn')
     return n
 
@@ -1244,18 +1292,14 @@ def check(cam, name, report):
         yield from wait(SETTLE)
 
         save(cam.picture(g.factory._spawned), name)
-        n = check_pooled(cam, g, problems)
+        n = check_labels(cam, g, problems)
         yield
         n += check_meshes(cam, g, problems)
 
-        slots = [s for s in g._pool['point'] if s.get('mv') is not None]
+        slots = [s for s in g._pool['point'] if s['mv'] is not None]
         if slots and not g.opts['animate']:
             before = cam.picture(g.factory._spawned)
-            loc = slots[0]['actor'].get_actor_location()
-            slots[0]['actor'].set_actor_location(FVector(loc.x, loc.y + 30, loc.z + 20))
-            if not g._read_drags():
-                problems.append('drag: not noticed')
-            g.refresh()
+            g._drag_to(slots[0], g.point_at(slots[0]) + [0, 30, 20])
             yield from wait(SETTLE)
             img = cam.picture(g.factory._spawned)
             save(img, name + '_dragged')
@@ -1263,7 +1307,7 @@ def check(cam, name, report):
             if changed < 100:
                 problems.append(f'drag: only {changed} pixels changed')
             dragged = []
-            n += check_pooled(cam, g, dragged) + check_meshes(cam, g, dragged)
+            n += check_labels(cam, g, dragged) + check_meshes(cam, g, dragged)
             problems += ['after drag: ' + x for x in dragged]
         report(name, n, problems)
     finally:
@@ -1281,7 +1325,7 @@ def check_turning(cam, report):
         for yaw, pitch in ((.5, 0), (0, .4), (-1.2, -.9)):
             g.rotate(yaw, pitch)
             yield from wait(SETTLE)
-            n += check_pooled(cam, g, problems) + check_meshes(cam, g, problems)
+            n += check_labels(cam, g, problems) + check_meshes(cam, g, problems)
         img = cam.picture(g.factory._spawned)
         save(img, 'turned')
         if (np.abs(img.astype(int) - start).max(axis=2) > 10).sum() < 2000:
@@ -1316,7 +1360,7 @@ def check_recentring(cam, report):
         g = spawn(name)
         try:
             yield from wait(SETTLE)
-            kept = [s['mv'] for s in g._pool['point'] if s.get('mv') is not None]
+            kept = [s['mv'] for s in g._pool['point'] if s['mv'] is not None]
             was = [g.model.position(m) for m in kept]
             for origin in ((0, 45000, 0), (-800, 45300, 300)):
                 recentre(*origin)
@@ -1329,7 +1373,7 @@ def check_recentring(cam, report):
             yield
             img = cam.picture(g.factory._spawned)
             save(img, 'recentred_' + name)
-            n += check_pooled(cam, g, problems) + check_meshes(cam, g, problems)
+            n += check_labels(cam, g, problems) + check_meshes(cam, g, problems)
             g.opts['animate'] = live
         finally:
             recentre(0, 0, 0)

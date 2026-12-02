@@ -17,6 +17,9 @@ from unreal_engine import FRotator, FVector
 from marcus_ai.tools import ToolError, arg
 
 MESH = '/Game/Models/marcus/SK_marcus_neon.SK_marcus_neon'
+# M_Marcus with "Used with Morph Targets". Without it a game shows the grey default
+# material as soon as his mouth or eyes move.
+MATERIAL = '/Game/Models/marcus/M_Marcus_Morphs.M_Marcus_Morphs'
 TEXT = 'Text3DComponent'
 
 _spawned = set()            # names of actors Marcus spawned
@@ -70,6 +73,11 @@ def spawn_marcus(location=None, rotation=None, scale=1.0, floor=None):
             # What the mouse hits: the model has no physics asset
             dict(class_name='StaticMeshComponent', name='Hit', hidden_in_game=True,
                  mesh='/Engine/BasicShapes/Cylinder.Cylinder')])
+    try:
+        from unreal_engine.classes import Material
+        actor.get_actor_component('Body').SetMaterial(0, ue.load_object(Material, MATERIAL))
+    except Exception as e:
+        ue.log_warning(f'marcus: no {MATERIAL}: {e}')
     hit = actor.get_actor_component('Hit')
     hit.set_relative_location(FVector(0, 0, 65))
     hit.set_relative_scale(FVector(0.5, 0.5, 1.3))

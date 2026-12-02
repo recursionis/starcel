@@ -119,6 +119,22 @@ class Coords(unittest.TestCase):
                 self.assertLess(degrees_between(
                     coords.from_rotator(*coords.to_rotator(q)), q), 1e-2)
 
+    def test_amplified(self):
+        def view(roll, pitch, yaw):
+            return coords.to_rotator(coords.amplified(
+                coords.from_rotator(roll, pitch, yaw), 2.0, 1.0, 30.0))
+        for head, want in (((0, 0, 0), (0, 30, 0)),            # level: up 30
+                           ((0, 0, -90), (0, 30, -180)),       # left 90: 180
+                           ((10, -20, 45), (10, 10, 90)),
+                           ((0, 70, 0), (0, 90, 0))):          # clamped
+            got = view(*head)
+            self.assertLess(degrees_between(coords.from_rotator(*got),
+                                            coords.from_rotator(*want)), 1e-6)
+        # turning past behind you doesn't jump
+        a, b = view(0, 0, 179.9), view(0, 0, -179.9)
+        self.assertLess(degrees_between(coords.from_rotator(*a),
+                                        coords.from_rotator(*b)), 0.5)
+
     def test_yaw_only(self):
         q = coords.from_rotator(25.0, -40.0, 130.0)
         self.assertLess(degrees_between(

@@ -9,7 +9,7 @@
 #include "MeshLoader.generated.h"
 
 UENUM(BlueprintType)
-enum class EPathType : uint8
+enum class ERMLPathType : uint8
 {
 	Absolute,
 	Relative
@@ -73,7 +73,7 @@ class RUNTIMEMESHLOADER_API UMeshLoader : public UBlueprintFunctionLibrary
 	GENERATED_BODY()
 
 	UFUNCTION(BlueprintCallable,Category="RuntimeMeshLoader")
-	static FFinalReturnData LoadMeshFromFile(FString FilePath, EPathType type = EPathType::Absolute);
+	static FFinalReturnData LoadMeshFromFile(FString FilePath, ERMLPathType type = ERMLPathType::Absolute);
 
 	UFUNCTION(BlueprintCallable,Category="RuntimeMeshLoader")
 	static bool DirectoryExists(FString DirectoryPath);

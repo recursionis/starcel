@@ -31,7 +31,7 @@ from ue_math.manim_render.actors import TO_UE, matrix_rotator
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 EXAMPLES_PATH = os.path.join(HERE, 'examples.py')
-RENDERER_VERSION = 2            # bump with any change to what is recorded
+RENDERER_VERSION = 3            # bump with any change to what is recorded
 FRAME_W, FRAME_H = 128 / 9, 8.0 # manim's frame
 POLL = 0.25                     # seconds between looks at the index
 
@@ -291,7 +291,7 @@ class ManimPlayer:
     """
 
     def __init__(self, location, job: dict, uu: float = 40.0,
-                 autoplay: bool = False, panel: bool = True, view=None):
+                 autoplay: bool = False, panel: bool = False, view=None):
         self.job, self.uu = job, uu
         self.view_logs = view is None       # not for a test's fake view
         self.label = job.get('scene') or 'scene'
@@ -472,7 +472,7 @@ class ManimPlayer:
 class UnrealView:
     """The sphere, the panel and the stage of one player."""
 
-    def __init__(self, location, uu, label, on_click, panel=True):
+    def __init__(self, location, uu, label, on_click, panel=False):
         from system_tools import icon_picker
         from ue_math.manim_render.stage import Stage
         from ue_math.ue_math_plotter import UnrealActorFactory

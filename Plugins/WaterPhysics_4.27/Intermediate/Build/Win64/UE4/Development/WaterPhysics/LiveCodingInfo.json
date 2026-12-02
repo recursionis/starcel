@@ -1,0 +1,34 @@
+{
+	"RemapUnityFiles": 
+	{
+		"Module.WaterPhysics.cpp.obj": [
+			"WaterPhysicsApp.cpp.obj",
+			"WaterPhysicsCollisionComponent.cpp.obj",
+			"WaterPhysicsCompatibilityLayer.cpp.obj",
+			"WaterPhysicsDataProfiler.cpp.obj",
+			"WaterPhysicsMath.cpp.obj",
+			"WaterPhysicsModule.cpp.obj",
+			"WaterPhysicsScene.cpp.obj",
+			"WaterPhysicsSceneComponent.cpp.obj",
+			"WaterPhysicsSettingsComponent.cpp.obj",
+			"WaterPhysics_GenericWaterBody.cpp.obj",
+			"WaterPhysics_WaterBodyBase.cpp.obj",
+			"WaterPhysics_WaterVolume.cpp.obj",
+			"WaterPhysicsActor.cpp.obj",
+			"WaterPhysicsTypes.cpp.obj",
+			"WorldAlignedWaterSurfaceProvider.cpp.obj"
+		],
+		"Module.WaterPhysics.gen.cpp.obj": [
+			"WaterPhysics.init.gen.cpp.obj",
+			"WaterPhysics_GenericWaterBody.gen.cpp.obj",
+			"WaterPhysics_WaterBodyBase.gen.cpp.obj",
+			"WaterPhysics_WaterVolume.gen.cpp.obj",
+			"WaterPhysicsActor.gen.cpp.obj",
+			"WaterPhysicsCollisionComponent.gen.cpp.obj",
+			"WaterPhysicsCollisionInterface.gen.cpp.obj",
+			"WaterPhysicsSceneComponent.gen.cpp.obj",
+			"WaterPhysicsSettingsComponent.gen.cpp.obj",
+			"WaterPhysicsTypes.gen.cpp.obj"
+		]
+	}
+}

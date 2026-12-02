@@ -295,6 +295,10 @@ class PyActorText3D:
 
         glyph_h = cls.CHAR_HEIGHT
         glyph_w = cls.CHAR_WIDTH
+        # The defaults are in the actor's own units, the measured sizes below in
+        # world units. (Glyph components may have no GetComponentBounds: then
+        # the defaults stay, and have to be scaled like the actor.)
+        measured = False
 
         # Read glyph dimensions from the reference mesh (target, clamped).
         ref_idx = target_glyph
@@ -309,6 +313,7 @@ class PyActorText3D:
                 _, e = meshes[ref_idx].GetComponentBounds()
                 glyph_h = e.z * 2.0
                 glyph_w = e.y * 2.0
+                measured = True
             except Exception:
                 pass
 
@@ -354,18 +359,24 @@ class PyActorText3D:
         # own kerning Z (target_rel.z, row-aware via _caret_ys).
         if cursor_h is None and not (row_aware and '\n' in text):
             cursor_h, cursor_z = cls._whole_block_vertical(t3d, meshes, glyph_h)
+        s = actor.get_actor_scale()
+        world_h = glyph_h if measured else glyph_h * s.z
+        world_w = glyph_w if measured else glyph_w * s.y
         if cursor_h is None:
-            cursor_h = glyph_h
-            cursor_z = actor_loc.z + target_rel.z
+            cursor_h = world_h
+            cursor_z = actor_loc.z + target_rel.z * s.z
 
+        # Glyph offsets are in the actor's own space: scale and turn them like
+        # the text, or a scaled-down or turned cell gets its caret far away.
+        offset = actor_rot * FVector(target_rel.x * s.x, target_rel.y * s.y, 0.0)
         world_pt = FVector(
-            actor_loc.x + target_rel.x,
-            actor_loc.y + target_rel.y,
-            cursor_z - glyph_h * cls.CURSOR_VERTICAL_OFFSET_FRAC,
+            actor_loc.x + offset.x,
+            actor_loc.y + offset.y,
+            cursor_z - world_h * cls.CURSOR_VERTICAL_OFFSET_FRAC,
         )
         scale_vec = FVector(
             0.01,
-            glyph_w * cls.CURSOR_WIDTH_FRAC / 100.0,
+            world_w * cls.CURSOR_WIDTH_FRAC / 100.0,
             (cursor_h / 100.0) * cls.CURSOR_HEIGHT_MULTIPLIER,
         )
         return world_pt, scale_vec, actor_rot
