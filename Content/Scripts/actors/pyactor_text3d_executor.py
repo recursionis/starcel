@@ -91,6 +91,16 @@ class PyActorText3DExecutor:
         self._watch_idx = None
         self._geom_sig = None
         self._relayout_changed = False
+        # Run on the next tick: text swapped in when focus arrives (the
+        # click that focused us places its caret against the old text first)
+        self._pending_reveal = None
+        # A formula ('=B3') typed outside a table, see pyactor_text_cell:
+        # the formula, the value shown for it, and the table it reads
+        self._loose_formula = None
+        self._loose_shown = None
+        self.table_renderer = None
+        self.before = None      # CellState before / after the last formula run
+        self.after = None
 
         # Force tick on regardless of BP defaults — without this the Win32
         # poll never runs and Ctrl+Enter / Shift+Enter silently do nothing.
@@ -154,9 +164,22 @@ class PyActorText3DExecutor:
                 except Exception as e:
                     ue.log_warning(
                         f'PyActorText3DExecutor: typing registration failed ({e})')
+                # Focus changes reach on_focus through the child
+                if getattr(self._text3d_actor, 'text3d_executor', None) is None:
+                    try:
+                        self._text3d_actor.text3d_executor = self
+                    except Exception:
+                        pass
 
         if self._text3d_actor is None:
             return
+
+        reveal, self._pending_reveal = self._pending_reveal, None
+        if reveal is not None:
+            try:
+                reveal()
+            except Exception as e:
+                ue.log_warning(f'PyActorText3DExecutor: reveal failed: {e}')
 
         # Ctrl+Enter / Shift+Enter (Win32 polling). Tracked separately so a
         # rolling chord (e.g. release Ctrl, press Shift while still holding
@@ -258,6 +281,12 @@ class PyActorText3DExecutor:
         if not code.strip():
             return
 
+        # '=B3' reads the nearest table (walk up to it and type)
+        if code.lstrip().startswith('='):
+            from actors.pyactor_text_cell import run_loose_formula
+            run_loose_formula(self, code.strip())
+            return
+
         # Several executors can co-exist (e.g. test_text3d_pyactor spawns one
         # whose text is a plain English label, not Python). When Ctrl+Enter
         # fires unfocused, all executors run — silently skip texts that don't
@@ -278,6 +307,12 @@ class PyActorText3DExecutor:
             'actor': self._text3d_actor,
             'parent': self.uobject,
         }
+        # Cell names (B3, B3𝒟) read the nearest table, if one is in reach
+        try:
+            from actors.pyactor_text_cell import nearby_cell_values
+            env.update(nearby_cell_values(self._text3d_actor, code))
+        except Exception as e:
+            ue.log_warning(f'PyActorText3DExecutor: no table cells: {e}')
         if 'marcus' in code:
             try:
                 from marcus_ai import marcus    # the Gemini chatbot: marcus("Hello")
@@ -295,6 +330,28 @@ class PyActorText3DExecutor:
             ue.log_warning(f'PyActorText3DExecutor: exec failed: {error}')
         self._restore_caret(caret)
         self._arm_relayout_watch(caret is not None)
+
+    def on_focus(self, focused):
+        """Called by PyActorGlobalClick when the child gains or loses focus."""
+        if self._loose_formula is not None:
+            from actors.pyactor_text_cell import loose_formula_focus
+            loose_formula_focus(self, focused)
+
+    def _caret_to_end(self):
+        """After the text was replaced: caret at its end, re-pinned once
+        the Text3D has rebuilt its glyphs."""
+        try:
+            from actors.pyactor_text3d import PyActorText3D
+            if PyActorText3D._get_focused() is not self._text3d_actor:
+                return
+            t3d = self._text3d_actor.get_actor_component(self.TEXT_COMPONENT_NAME)
+            n = len(str(t3d.Text or '')) if t3d is not None else 0
+            PyActorText3D._string_idx = PyActorText3D._anchor = n
+            PyActorText3D._hide_highlights()
+            self._reshow_caret()
+            self._arm_relayout_watch(True)
+        except Exception as e:
+            ue.log_warning(f'PyActorText3DExecutor: caret move failed: {e}')
 
     def _snapshot_caret(self):
         """Caret (string_idx, anchor) iff our text3d is focused, else None."""
@@ -422,40 +479,5 @@ class PyActorText3DExecutor:
         return tuple(sig)
 
 
-class PyActorTableCell(PyActorText3DExecutor):
-    """Executor of a table's cell (or label).
 
-    Clicking it edits it; Ctrl+Enter runs it, through the table for cells so
-    that formulas and cell references work. Runs only while focused, and only
-    ticks then: tables have hundreds of these.
-    """
-
-    def begin_play(self):
-        PyActorText3DExecutor.begin_play(self)
-        self.uobject.SetActorTickEnabled(False)
-
-    def on_focus(self, focused):
-        # An Enter already held down isn't a new press
-        self._prev_ctrl_enter_down = self._prev_shift_enter_down = True
-        self._watch_relayout = False
-        self.uobject.SetActorTickEnabled(focused)
-
-    def _poll_click(self):
-        pass    # clicks place the caret
-
-    def _is_target_focused(self):
-        from actors.pyactor_global_click import PyActorGlobalClick
-        return PyActorGlobalClick.get_focused_actor() is self._text3d_actor
-
-    def _run_code(self, trigger='?'):
-        from actors.pyactor_text3d import PyActorText3D
-        renderer = PyActorText3D._watched_renderer.get(self._text3d_actor)
-        if renderer is None or getattr(self._text3d_actor, 'cell_data', None) is None:
-            PyActorText3DExecutor._run_code(self, trigger)
-            return
-        caret = self._snapshot_caret()
-        data = renderer.run_cell(self._text3d_actor)
-        self.last_code = data.code
-        self.last_result, self.last_error = data.result, data.error
-        self._restore_caret(caret)
-        self._arm_relayout_watch(caret is not None)
+# Table cells: actors/pyactor_text_cell.py (PyActorTextCell)

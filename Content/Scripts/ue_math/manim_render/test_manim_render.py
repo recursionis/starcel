@@ -135,16 +135,18 @@ class Shims(unittest.TestCase):
     def test_tex_has_one_part_per_glyph(self):
         self.assertEqual([len(p) for p in Tex('a^2', '+', 'b^2')], [2, 1, 2])
 
-    @unittest.skipIf(compat.have_latex(), 'LaTeX draws Tex here')
-    def test_mathtext(self):
+    def test_tex_is_typeset_by_ue_math_latex(self):
         for tex in (r'\frac{a}{b}', r'a \over b', r'\int_0^\infty e^{-x^2}\,dx', r'\sqrt{2}',
                     r'\sum_{n=1}^N', r'\left(\frac{1}{2}\right)', r'\text{det}', r'\nabla\times E',
-                    r'x \leftarrow y', r'\overline{z}', r'\rightarrow'):
+                    r'x \leftarrow y', r'\overline{z}', r'\rightarrow',
+                    r'\begin{cases} a & x > 0 \\ b \end{cases}'):     # beyond mathtext
             self.assertGreater(Tex(tex).get_width(), 0.05, tex)
         # an x is 4.3 pt high at 10 pt, times 48 * 0.001
         self.assertAlmostEqual(Tex('x').get_height(), 0.207, delta=0.02)
-        with self.assertRaisesRegex(ValueError, 'mathtext cannot draw'):
-            Tex(r'\begin{cases} a \end{cases}')
+        self.assertEqual(len(TexText('Hi there').family_members_with_points()), 7)
+        unknown = Tex(r'\nosuchcommand').family_members_with_points()[0]
+        np.testing.assert_allclose(unknown.data['fill_rgba'][0, :3], [1, 0.19, 0.15],
+                                   atol=0.02)                    # red, as spawn_latex
 
     def test_matrix_brackets(self):
         m = Matrix([['1', '2'], ['3', '4']])
@@ -219,38 +221,49 @@ class Actors(unittest.TestCase):
             prims, parts = actors_of(RegularPolygon(n, fill_opacity=1, stroke_width=0))
             self.assertEqual((prims, len(parts)), ([], 1))
 
-    def test_letters(self):
-        prims, parts = actors_of(Text('Hey'))
-        self.assertEqual(''.join(chr(int(p.row[13])) for p in prims), 'Hey')
-        self.assertEqual(parts, [])
+    def test_text_glyphs_are_solid(self):
+        # Text is extruded from its own outline, as Tex is: never stretched,
+        # so it has manim's proportions whatever the font
+        t = Text('Hey').scale(1.7).shift(2 * UP)
+        prims, parts = actors_of(t)
+        self.assertEqual((prims, len(parts)), ([], 3))
+        em = 48 * compat.TEXT_EM * 0.0076 * 1.7         # manim units
+        for p, glyph in zip(parts, t):
+            lo, hi = p.verts.min(axis=0), p.verts.max(axis=0)
+            np.testing.assert_allclose(hi[:2] - lo[:2], [glyph.get_width(), glyph.get_height()],
+                                       rtol=0.02, atol=0.01 * em)
+            self.assertAlmostEqual(hi[2], 0, delta=0.01)    # front where manim draws (+ layering)
+            self.assertAlmostEqual(hi[2] - lo[2], 0.18 * em, delta=2e-3)
 
-    def test_moved_and_scaled_letters(self):
-        t = Text('Rag').scale(1.7).shift(2 * UP)
-        prims, _ = actors_of(t)
-        self.assertEqual(''.join(chr(int(p.row[13])) for p in prims), 'Rag')
-        for p, m in zip(prims, t):
-            np.testing.assert_allclose(manim(p.row[:3])[:2], m.get_center()[:2], atol=1e-5)
-            np.testing.assert_allclose(p.row[7:9] / 100, [m.get_width(), m.get_height()], atol=1e-5)
+    def test_tex_glyphs_are_solid(self):
+        tex = Tex('x^2+7').scale(2).rotate(0.5, axis=UP)
+        prims, parts = actors_of(tex)
+        self.assertEqual((prims, len(parts)), ([], 4))
+        em = 10 * 0.001 * 48 * 2                      # manim units
+        normal = np.array([np.sin(0.5), 0, np.cos(0.5)])
+        for p, glyph in zip(parts, tex.family_members_with_points()):
+            d = (p.verts - glyph.get_center()) @ normal
+            self.assertAlmostEqual(d.max(), 0, delta=1e-6)     # front where manim draws
+            self.assertAlmostEqual(-d.min(), 0.18 * em, delta=1e-3)
+            v, t = p.verts, p.tris
+            face = np.cross(v[t[:, 1]] - v[t[:, 0]], v[t[:, 2]] - v[t[:, 0]])
+            real = np.linalg.norm(face, axis=1) > 1e-12          # not the empty ones
+            self.assertTrue(((face * p.normals[t].mean(axis=1)).sum(axis=1)[real] > 0).all())
+        a, b = Tex('a').copy(), Tex('b').shift(RIGHT)  # glyphs stay solid when moved
+        t = Transform(a, b)
+        t.begin()
+        t.interpolate(0.5)
+        self.assertEqual(len(actors_of(a)[1]), 1)
 
-    @unittest.skipIf(compat.have_latex(), 'LaTeX draws Tex here')
-    def test_tex_letters(self):
-        prims, parts = actors_of(Tex('x^2+7'))
-        self.assertEqual(''.join(chr(int(p.row[13])) for p in prims), 'x2+7')
-        prims, parts = actors_of(Tex(r'\int'))         # no letter: a mesh
-        self.assertEqual((prims, len(parts)), ([], 1))
-
-    def test_letters_survive_transform(self):
+    def test_text_stays_solid_while_it_transforms(self):
         a, b = Text('S'), Text('T').shift(RIGHT)
         t = Transform(a, b)
         t.begin()
-        t.interpolate(1.0)
-        self.assertEqual([chr(int(p.row[13])) for p in actors_of(a)[0]], ['T'])
-        t.interpolate(0.5)                              # neither: a mesh
-        self.assertEqual([p.kind for p in actors_of(a)[0]], [])
-
-    def test_alike_letters_are_told_apart(self):
-        text = 'bdpqunIlOQCGEF'
-        self.assertEqual(''.join(chr(int(p.row[13])) for p in actors_of(Text(text))[0]), text)
+        for alpha in (0.5, 1.0):
+            t.interpolate(alpha)
+            prims, parts = actors_of(a)
+            self.assertEqual((prims, len(parts)), ([], 1))
+            self.assertLess(parts[0].verts[:, 2].min(), -0.01)     # it has depth
 
     def test_clipped_to_the_frame(self):
         prims, _ = actors_of(Line(40 * LEFT, 40 * RIGHT), Circle(radius=5))
@@ -472,7 +485,8 @@ class Recorder(unittest.TestCase):
         last = np.array(cams[-1][-1]).reshape(3, 4)
         np.testing.assert_allclose(last[:, :3] @ last[:, :3].T, np.eye(3), atol=1e-4)
         self.assertFalse(np.allclose(last[:, :3], np.eye(3), atol=0.1))
-        self.assertEqual(len(self.frames(r, 'hud_text')[-1]), 2)
+        self.assertTrue(any(c['hud_static'] >= 0 or max(c['hud_moving']) >= 0
+                            for c in r.chunks))                  # the solid letters
 
     def test_camera_matrix_is_manims(self):
         frame = CameraFrame()

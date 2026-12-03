@@ -6,6 +6,7 @@ chatbox.py - a panel with the conversation and a line to type into
     box.width, box.height           its size in UU
     marcus.box = box                Marcus's words go there, not beside him
     box.tick(dt)                    each frame
+    box.button                      the popout button (marcus_ai/popout.py)
     box.destroy()
 
 The panel grows upwards when it has to, so that what Marcus asks to be allowed
@@ -30,6 +31,9 @@ FIELD = 22.0                # height of the line to type into
 WIDTH = COLS * CHAR + 2 * MARGIN
 PANEL_COLOR, FIELD_COLOR = (0.70, 0.72, 0.75), (1.0, 1.0, 1.0)
 GRIP_COLOR, GRIP = (0.42, 0.44, 0.48), (70.0, 5.0)   # what resizes it: color, size
+BUTTON, BUTTON_COLOR, BUTTON_TEXT = FIELD, (0.60, 0.72, 0.92), 'Pop'  # pops the chat out
+FIELD_WIDTH = WIDTH - 1.5 * MARGIN - BUTTON         # the line to type into, beside it
+TYPED_COLS = int((FIELD_WIDTH - MARGIN) / CHAR)     # characters that fit on that line
 
 
 class Log:
@@ -98,8 +102,10 @@ class ChatBox:
         self.panel = self._slab(PANEL_COLOR)
         self.field = self._slab(FIELD_COLOR)
         self.grip = self._slab(GRIP_COLOR)
+        self.button = self._slab(BUTTON_COLOR)
         kw = dict(generate_overlap_events=False, enable_collision=False)
         self.words = spawn_text3d('', self._at(0, 0, 0), rot, size, **kw)
+        self.label = spawn_text3d(BUTTON_TEXT, self._at(0, 0, 0), rot, size, **kw)
         self.hint = spawn_text3d(HINT, self._at(0, 0, 0), rot, size, **kw)
         self.prompt = spawn_focused_shell_executor(
             '', location=self._at(0, 0, 0), rotation=rot, scale=size, shell=shell,
@@ -136,8 +142,14 @@ class ChatBox:
     def _arrange(self):
         """Put the parts where they belong for self.x, y and z."""
         self._put(self.panel, 0.0, self._height / 2, 0.0, WIDTH, self._height)
-        self._put(self.field, 0.0, MARGIN + FIELD / 2, -1.0, WIDTH - MARGIN, FIELD)
+        self._put(self.field, (FIELD_WIDTH - WIDTH) / 2 + MARGIN / 2, MARGIN + FIELD / 2, -1.0,
+                  FIELD_WIDTH, FIELD)
+        self._put(self.button, WIDTH / 2 - MARGIN / 2 - BUTTON / 2, MARGIN + FIELD / 2, -1.0,
+                  BUTTON, BUTTON)
         self._put(self.grip, 0.0, -GRIP[1] / 2, -1.0, *GRIP)
+        self.label.set_actor_location(self._at(
+            WIDTH / 2 - MARGIN / 2 - BUTTON / 2 - len(BUTTON_TEXT) * CHAR / 2,
+            MARGIN + FIELD - 4.0, -2.5))
         self.words.set_actor_location(self._at(
             MARGIN - WIDTH / 2, 2 * MARGIN + FIELD + self._lines * LINE, -1.5))
         line = self._at(MARGIN - WIDTH / 2, MARGIN + FIELD - 4.0, -2.5)
@@ -216,7 +228,7 @@ class ChatBox:
             # Long lines get smaller, so that they stay on the panel
             self._length = len(text)
             from unreal_engine import FVector
-            t = TEXT_SCALE * self.s * min(1.0, (COLS - 1) / max(1, len(text)))
+            t = TEXT_SCALE * self.s * min(1.0, (TYPED_COLS - 1) / max(1, len(text)))
             if abs(t - self.child.get_actor_scale().y) > 1e-4:
                 self.child.set_actor_scale(FVector(t, t, t))
                 if typing:
@@ -232,8 +244,8 @@ class ChatBox:
         return hit is not None and hit in (self.panel, self.field)
 
     def destroy(self):
-        for a in (self.child, self.prompt, self.hint, self.words, self.field, self.grip,
-                  self.panel):
+        for a in (self.child, self.prompt, self.hint, self.words, self.label, self.button,
+                  self.field, self.grip, self.panel):
             try:
                 a.actor_destroy()
             except Exception:

@@ -14,7 +14,6 @@ Coordinates called uu are relative to the plot's origin and unrotated.
 Mouse (ue_math.plot_grab, plot_scroll):
     left drag on a line         rotate
     left drag elsewhere on it   move around in the plot
-    right drag                  move the plot itself
     wheel                       zoom where the pointer is
 """
 
@@ -810,28 +809,11 @@ class GAGraphHandle:
         return t, p
 
     def pan_start(self, origin, direction, forward):
-        h = self._hit(origin, direction)
-        if h is None:
-            return False
-        self._last = h[1]
-        return True
+        """A graph has nothing to move around in, and isn't dragged itself."""
+        return False
 
     def pan_to(self, origin, direction):
-        n = self._normal()
-        facing = direction @ n
-        if abs(facing) < 1e-3:
-            return
-        t = (self._last - origin) @ n / facing
-        if t > 0:
-            p = origin + t * direction
-            self.move_by(p - self._last)
-            self._last = p
-
-    def move_by(self, d):
-        if np.abs(d).max() > 1e-4:
-            f = self.graph.factory
-            f.origin = _fv(_arr(f.origin) + d)
-            self.graph.replace_all()
+        pass
 
     def origin_shifted(self, d):
         pass                                    # it follows by itself

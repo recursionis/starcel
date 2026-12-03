@@ -18,7 +18,9 @@ Square() raises. Nothing in site-packages is changed.
     display_during_execution
         asks for the size of a terminal that a background process hasn't got
     Tex, TexText
-        drawn by matplotlib's mathtext when LaTeX isn't installed
+        typeset by ue_math.latex (as spawn_latex is), whether or not LaTeX is
+        installed; actors.py extrudes their glyphs into solid 3D characters.
+        mathtext_svg (matplotlib's mathtext) is no longer used for them
 """
 
 from __future__ import annotations
@@ -136,18 +138,75 @@ def _patch_tex():
     def quietly(message):
         yield
     tex.display_during_execution = mtex.display_during_execution = quietly
+
+    # Tex and TexText are always typeset by ue_math.latex, whose glyphs
+    # actors.py extrudes, as spawn_latex does: not by LaTeX, nor mathtext
+    def get_file_path(self):
+        return latex_svg(self.get_modified_expression(self.tex_string),
+                         self.math_mode)
+    tex.SingleStringTex.get_file_path = get_file_path
     if have_latex():
         return
-
-    def get_file_path(self):
-        return mathtext_svg(self.get_modified_expression(self.tex_string),
-                            self.math_mode)
-    tex.SingleStringTex.get_file_path = get_file_path
 
     def no_mtex(self, content):
         raise RuntimeError('MTex needs LaTeX (latex and dvisvgm on PATH); '
                            'Tex works without it')
     mtex.MTex.get_file_path_by_content = no_mtex
+
+
+EM = 10.0              # SVG units per em: Tex's SVGs are in points, at 10 pt
+
+
+def latex_svg(tex: str, math_mode: bool = True) -> str:
+    """Path of an SVG of *tex* typeset by ue_math.latex, one <path> per glyph
+    or rule in the order of the source, as dvisvgm makes. What it can't read
+    is drawn in red, as spawn_latex does."""
+    from manimlib.utils.directories import get_tex_dir
+    key = hashlib.sha256(f'latex3d1|{math_mode}|{tex}'.encode()).hexdigest()[:16]
+    path = os.path.join(get_tex_dir(), key + '.svg')
+    if not os.path.exists(path):
+        paths, fills = _latex_paths(tex, math_mode)
+        with open(path, 'w', encoding='utf-8') as fh:
+            fh.write(_svg(paths, fills))
+    return path
+
+
+def latex_source(tex: str, math_mode: bool = True) -> str:
+    """What ue_math.latex reads for a Tex (math) or TexText (text)."""
+    from ue_math.latex.parse import is_text
+    if math_mode or is_text(tex):
+        return tex
+    return r'\\'.join(r'\text{%s}' % line for line in re.split(r'\\\\', tex))
+
+
+def _latex_paths(tex, math_mode):
+    """([(vertices, codes)] in points at 10 pt, y up; [fill or None])."""
+    from ue_math.latex import typeset
+    from ue_math.latex.layout import Box
+    from ue_math.ue_math_color import linear_to_srgb
+    box, _errors = typeset(latex_source(tex, math_mode), (1.0, 1.0, 1.0))
+    paths, fills = [], []
+
+    def walk(b, x, y):                          # in order, unlike Box.pieces
+        for dx, dy, it in b.items:
+            if isinstance(it, Box):
+                walk(it, x + dx, y + dy)
+                continue
+            _key, contours, scale, color = it
+            verts, codes = [], []
+            for c in contours:
+                c = (np.asarray(c, float) * scale + (x + dx, y + dy)) * EM
+                if len(c) < 3:
+                    continue
+                verts += [c, c[:1]]
+                codes += [1] + [2] * (len(c) - 1) + [79]
+            if verts:
+                paths.append((np.concatenate(verts), np.array(codes)))
+                rgb = np.clip(linear_to_srgb(np.asarray(color, float)), 0, 1)
+                fills.append(None if min(rgb) > 0.999 else
+                             '#%02x%02x%02x' % tuple(int(round(v * 255)) for v in rgb))
+    walk(box, 0.0, 0.0)
+    return paths, fills
 
 
 def mathtext_svg(tex: str, math_mode: bool = True) -> str:
@@ -201,29 +260,36 @@ def _letter(glyph_id) -> str:
     return char if plain and (char.isalnum() or char in '+=()[]!,.;:/') else None
 
 
-def _patch_letters():
-    """Teach actors.LETTERS the outline of every letter manim draws."""
-    import manimlib.mobject.svg.tex_mobject as tex
-    from manimlib.mobject.svg.text_mobject import MarkupText, Text
-    from ue_math.manim_render.actors import LETTERS
+TEXT_EM = 4 / 3        # Text's SVG units per em, per point of font_size (px)
 
-    def learn(shapes, chars):
-        if len(shapes) == len(chars):
-            for m, c in zip(shapes, chars):
-                if c:
-                    LETTERS.learn(m.get_points(), c)
+
+def _patch_letters():
+    """Mark every glyph of Tex and Text, so actors.py makes it a solid 3D
+    character from its own outline, as spawn_latex does."""
+    import manimlib.mobject.svg.tex_mobject as tex
+    from manimlib.mobject.svg.text_mobject import MarkupText
+
+    def mark(mob, em):
+        from ue_math.manim_render.geometry import glyph_size
+        # Still at SVG size: each glyph remembers its em relative to its own
+        # size, so actors.py knows how deep to make it however it's scaled
+        for m in mob.family_members_with_points():
+            size = glyph_size(m.get_points())
+            if size > 1e-9:
+                m.latex_em = em / size
+                # which way its normal points while it faces the viewer (+z):
+                # SVG paths turn the other way once flipped to y up
+                m.latex_front = -1.0 if m.get_unit_normal()[2] < 0 else 1.0
 
     markup, single = MarkupText.generate_mobject, tex.SingleStringTex.generate_mobject
 
     def generate_text(self):
         markup(self)
-        if isinstance(self, Text):
-            learn(self.submobjects, [c for c in self.text if not c.isspace()])
+        mark(self, TEXT_EM * self.font_size)
 
     def generate_tex(self):
         single(self)
-        if not have_latex():
-            learn(self.submobjects, _LETTERS.get(self.get_file_path(), []))
+        mark(self, EM)
     MarkupText.generate_mobject = generate_text
     tex.SingleStringTex.generate_mobject = generate_tex
 
@@ -290,10 +356,11 @@ def _tall_brackets(left, right, height):
             shapes.get(right, square)(gap, -1)]
 
 
-def _svg(paths) -> str:
-    """matplotlib path codes -> SVG, flipped to y down."""
+def _svg(paths, fills=None) -> str:
+    """matplotlib path codes -> SVG, flipped to y down. fills: a colour for
+    each path, or None for manim's own."""
     body = []
-    for verts, codes in paths:
+    for k, (verts, codes) in enumerate(paths):
         d, i = [], 0
         while i < len(codes):
             n = {1: 1, 2: 1, 3: 2, 4: 3}.get(int(codes[i]), 0)
@@ -304,6 +371,8 @@ def _svg(paths) -> str:
             pts = ' '.join(f'{x:.5f},{-y:.5f}' for x, y in verts[i:i + n])
             d.append({1: 'M', 2: 'L', 3: 'Q', 4: 'C'}[int(codes[i])] + pts)
             i += n
-        body.append('<path d="%s"/>' % ' '.join(d))
+        fill = fills[k] if fills else None
+        body.append('<path d="%s"%s/>' % (' '.join(d),
+                                          f' fill="{fill}"' if fill else ''))
     return ('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg">\n'
             + '\n'.join(body) + '\n</svg>\n')

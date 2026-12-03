@@ -9,7 +9,7 @@ and every ga_graph example is drawn, then handled with a replaced mouse:
     zoom        wheel: the point pointed at stays, the redraw has no errors and
                 nothing outside the frame
     reset       back to the first view
-    move        right drag: everything moves along
+    no move     right drag doesn't grab it: plots aren't dragged around
 
 Runs as the game's main PyActor (InteractTests), see test_zoom_render.
 Results and pictures: Saved/InteractRenders. Set INTERACT_ONLY to one name.
@@ -83,7 +83,7 @@ def steps(log):
     mouse = {'down': False, 'right': False, 'ray': None,
              'forward': np.array([1.0, 0, 0])}
     click_helpers.is_mouse_down = lambda pc: mouse['down']
-    plot_grab._buttons = lambda pc: (mouse['down'], mouse['right'])
+    plot_grab._button = lambda pc: mouse['down']
     plot_grab._ray = lambda pc: (
         None if mouse['ray'] is None else (*mouse['ray'], mouse['forward']))
     plot_scroll.pointer_ray = lambda pc: (vec(mouse['ray'][0]), vec(mouse['ray'][1]))
@@ -253,26 +253,11 @@ def steps(log):
         if diff.mean() > 0.02:
             problems.append(f'{100 * diff.mean():.1f} % of the picture differs after reset')
 
-        # move
-        locs = [arr(x.get_actor_location()) for x in p.factory._spawned]
+        # no moving the plot itself
         mode = yield from press(p, eye, at, right=True, hold=True)
-        if mode != 'move':
-            problems.append(f'right drag: {mode}')
-        else:
-            o0 = p._origin()
-            aim(eye, at + [0, 0.1 * size, 0])
-            yield
-            yield
-            d = p._origin() - o0
-            off = max(np.linalg.norm(arr(x.get_actor_location()) - w - d)
-                      for x, w in zip(p.factory._spawned, locs))
-            if np.linalg.norm(d) < 0.03 * size or off > 0.5:
-                problems.append(f'moved {np.linalg.norm(d):.1f}, off by {off:.2f}')
+        if mode is not None:
+            problems.append(f'right drag grabbed it: {mode}')
         yield from release()
-        p.set_view(1.4, (10.0, 5.0, 0.0))       # draws at its new place
-        yield from settle(p)
-        if p._stale():
-            problems.append('not redrawn after moving')
         sheet.append(np.concatenate(pics, axis=1))
         log(f'    {name}: {n_actors} actors, redraw ' +
             ', '.join(f'{1e3 * t:.0f} ms' for t in times))
@@ -312,19 +297,16 @@ def steps(log):
                     problems.append('did not turn')
             yield from release()
             h.rotation = quat.IDENTITY
-        mode = yield from press(h, eye, c + [0, 0.37 * r, 0.41 * r], right=True, hold=True)
-        # only bodies of 2D graphs can be pressed beside their lines
-        if h._flat:
+        # neither drag moves the graph itself
+        for right in (True, False):
             o0 = h.grab_center()
-            if mode != 'move':
-                problems.append(f'right drag: {mode}')
-            else:
-                aim(eye, c + [0, 0.6 * r, 0.41 * r])
-                yield
-                yield
-                if np.linalg.norm(h.grab_center() - o0) < 0.1 * r:
-                    problems.append('did not move')
-        yield from release()
+            mode = yield from press(h, eye, c + [0, 0.37 * r, 0.41 * r], right=right, hold=True)
+            aim(eye, c + [0, 0.6 * r, 0.41 * r])
+            yield
+            yield
+            if mode not in (None, 'turn') or np.linalg.norm(h.grab_center() - o0) > 1e-3 * r:
+                problems.append(f'{"right" if right else "left"} drag moved it: {mode}')
+            yield from release()
         c, r = g._ball()
         aim(eye, c + [0, 0.2 * r, 0.1 * r])
         s0 = g.opts['scale']

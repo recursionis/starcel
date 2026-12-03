@@ -96,7 +96,7 @@ def steps(log, out_dir):
 
     mouse = {'down': False, 'ray': None}
     click_helpers.is_mouse_down = lambda pc: mouse['down']
-    plot_grab._buttons = lambda pc: (mouse['down'], False)
+    plot_grab._button = lambda pc: mouse['down']
     plot_scroll.pointer_ray = lambda pc: (
         None if mouse['ray'] is None else tuple(vec(v) for v in mouse['ray']))
     pc = world.get_player_controller() if hasattr(world, 'get_player_controller') else None

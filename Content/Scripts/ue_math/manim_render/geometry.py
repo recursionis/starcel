@@ -313,6 +313,62 @@ def fill_parts(mob, box) -> List[Part]:
                  _vertex_colors(mob.data['fill_rgba'], t))]
 
 
+def glyph_size(points) -> float:
+    """How large a glyph is, whatever way it's turned: its points' spread."""
+    p = np.asarray(points, float)
+    if len(p) < 2:
+        return 0.0
+    return float(np.sqrt(((p - p.mean(axis=0)) ** 2).sum(axis=1).mean()))
+
+
+_solids: OrderedDict = OrderedDict()       # glyph shape in em -> its solid
+
+
+def latex_parts(mob, em: float) -> List[Part]:
+    """A glyph of a Tex as a solid character, bevelled and as deep as
+    spawn_latex makes them (ue_math.latex.mesh). em: its size in manim units.
+    The front is where manim draws the glyph, the rest is behind it."""
+    from ue_math.latex import fonts, mesh
+    from ue_math.ue_math_color import linear_to_srgb
+    seg = flatten(mob.get_points())
+    if not len(seg) or em <= EPS:
+        return []
+    rings = []
+    for part in np.split(np.arange(len(seg)), np.flatnonzero(np.diff(seg.sub)) + 1):
+        if len(part):
+            rings.append(np.vstack([seg.a[part], seg.b[part[-1]]]))
+    verts = np.vstack(rings)
+    c = verts.mean(axis=0)
+    u, v = plane_axes(verts)
+    n = np.cross(u, v)
+    # the front faces the way it did when the glyph was made, facing +z
+    front = getattr(mob, 'latex_front', 1.0) * np.asarray(mob.get_unit_normal(), float)
+    if n @ front < 0:
+        v, n = -v, -n
+    contours = [fonts.clean(np.stack([(r - c) @ u, (r - c) @ v], axis=1) / em)
+                for r in rings]
+    contours = [k for k in contours if len(k) > 2]
+    if not contours:
+        return []
+    key = hashlib.blake2b(b''.join(np.rint(k * 4000).astype(np.int32).tobytes() + b'|'
+                                   for k in contours), digest_size=12).digest()
+    if key in _solids:
+        _solids.move_to_end(key)
+        sv, sn, st, sp = _solids[key]
+    else:
+        sv, sn, st, sp = _solids[key] = mesh.solid(contours, mesh.DEPTH, mesh.BEVEL)
+        if len(_solids) > 2000:
+            _solids.popitem(last=False)
+    if not len(st):
+        return []
+    frame = np.stack([u, v, n])                 # rows: where x, y, z go
+    rgba = np.atleast_2d(mob.data['fill_rgba']).mean(axis=0)
+    shades = mesh.shades(srgb_to_linear(np.clip(rgba[:3], 0, 1)))
+    rgb = np.clip(linear_to_srgb(shades), 0, 1)[sp]
+    return [Part(c + (sv * em) @ frame, st, sn @ frame,
+                 np.column_stack([rgb, np.full(len(rgb), rgba[3])]))]
+
+
 def smooth_normals(verts, tris) -> np.ndarray:
     face = np.cross(verts[tris[:, 1]] - verts[tris[:, 0]],
                     verts[tris[:, 2]] - verts[tris[:, 0]])

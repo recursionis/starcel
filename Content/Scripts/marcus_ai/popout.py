@@ -1,0 +1,573 @@
+"""
+popout.py - the conversation in a window of its own (tkinter)
+
+    box = Popout(log, near=hwnd)    opens it beside the window *near* (or not)
+    marcus.box = box                Marcus's words go there, as to a ChatBox
+    for text in box.sent(): ...     what was typed (Enter), on Unreal's thread
+    box.closed                      the user closed the window
+    box.listening                   the line to type into has the keyboard
+    box.close()
+
+Tk runs on a thread of its own and is only touched there; Unreal's thread
+hands it what to show through a queue. MarcusMap's popout button opens it and
+closing it brings the chat box back.
+
+It wears the Starcel logo (Images/branding, tinted green; it needs Pillow,
+and without it there is just his name). Your words are in bubbles on the right, his
+in a serif without one, a rounded card to type into (Enter sends, Shift+Enter
+is a new line), Yes and No buttons when he asks to be allowed something.
+Double-click a message to copy it.
+"""
+
+import os
+import queue
+import sys
+import threading
+
+from marcus_ai.chatbox import Log
+
+SIZE = (440, 700)               # pixels at 96 dpi, at first
+TITLE = 'Marcus'
+POLL = 50                       # ms between looks at the queue
+MAX_LINES = 6                   # the card to type into grows to this many lines
+ASK = 'Yes or no?'              # how chat.py ends a question
+
+# Colours: a warm light theme with a green accent
+BG = '#FAF9F5'                  # the window
+FG = '#1F1E1D'                  # words
+DIM = '#8A877F'                 # quieter words
+RULE = '#E8E6DC'                # lines and outlines
+SHADOW = '#F0EEE7'
+BUBBLE = '#F0EEE6'              # your messages
+CARD = '#FFFFFF'                # the card to type into, questions
+ACCENT = '#3F8F5F'              # green: the send button, the spinner
+ACCENT_OFF = '#C6DFCD'          # the send button with nothing to send
+ERROR = '#B5402F'
+HOVER = '#EFEDE6'
+THUMB, THUMB_ON = '#D9D6CC', '#BDB9AD'
+SANS = ('Segoe UI', 'Helvetica Neue', 'Helvetica', 'Arial')
+SERIF = ('Georgia', 'Cambria', 'Times New Roman')
+LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..',
+                    'Images', 'branding', 'logonobackground.png')   # white, see-through
+SPIN = 16                       # turns of the logo while he works
+DOTS = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'               # the spinner without Pillow
+_logo = None                    # the logo, cropped and square (a PIL image)
+
+# Windows of this process that are not the game, for chat.in_game()
+windows = set()
+
+
+def _tcl_paths():
+    """Embedded in Unreal, Tcl may not find its library next to the executable."""
+    if os.environ.get('TCL_LIBRARY'):
+        return
+    for root in (sys.base_prefix, sys.prefix, os.path.dirname(sys.executable)):
+        tcl = os.path.join(root, 'tcl')
+        if os.path.isdir(os.path.join(tcl, 'tcl8.6')):
+            os.environ['TCL_LIBRARY'] = os.path.join(tcl, 'tcl8.6')
+            os.environ.setdefault('TK_LIBRARY', os.path.join(tcl, 'tk8.6'))
+            return
+
+
+def window_rect(hwnd):
+    """(left, top, right, bottom) of a window, or None."""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        r = wintypes.RECT()
+        if ctypes.WinDLL('user32').GetWindowRect(wintypes.HWND(hwnd), ctypes.byref(r)):
+            return r.left, r.top, r.right, r.bottom
+    except (AttributeError, ImportError, OSError, TypeError):
+        pass
+    return None
+
+
+def foreground():
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.WinDLL('user32')
+        user32.GetForegroundWindow.restype = wintypes.HWND
+        return user32.GetForegroundWindow()
+    except (AttributeError, ImportError, OSError):
+        return None
+
+
+def place_beside(rect, size, screen):
+    """Where (x, y) a window of *size* goes: right of *rect*, else left of it,
+    else over its right edge; on the *screen* (width, height)."""
+    w, h = size
+    if rect is None:
+        return max(0, (screen[0] - w) // 2), max(0, (screen[1] - h) // 2)
+    left, top, right, bottom = rect
+    if right + w <= screen[0]:
+        x = right
+    elif left - w >= 0:
+        x = left - w
+    else:
+        x = max(0, min(right, screen[0]) - w)
+    y = max(0, min(top + (bottom - top - h) // 2, screen[1] - h))
+    return x, y
+
+
+def status_label(status):
+    """(what a status says, is it work in progress?) '(read file)' -> ('Read file…', True)."""
+    s = status.strip()
+    if s.startswith('(') and s.endswith(')') and '\n' not in s:
+        s = s[1:-1].strip()
+        return (s[:1].upper() + s[1:] + '…'), True
+    return s, False
+
+
+def logo(size, colour=ACCENT, angle=0.0):
+    """The Starcel logo *size* pixels square in *colour*, turned *angle* degrees,
+    as a PIL image. Raises ImportError without Pillow, OSError without the file."""
+    global _logo
+    from PIL import Image
+    if _logo is None:
+        im = Image.open(LOGO).convert('RGBA')
+        im = im.crop(im.getchannel('A').getbbox())
+        side = int(max(im.size) * 1.05)
+        square = Image.new('RGBA', (side, side), (0, 0, 0, 0))
+        square.paste(im, ((side - im.width) // 2, (side - im.height) // 2))
+        _logo = square
+    im = Image.new('RGBA', _logo.size, colour)
+    im.putalpha(_logo.getchannel('A'))
+    if angle:
+        im = im.rotate(angle, resample=Image.BICUBIC)
+    return im.resize((size, size), Image.LANCZOS)
+
+
+def rounded(canvas, x1, y1, x2, y2, r, **kw):
+    """A rectangle with corners of radius *r* on a Tk canvas."""
+    r = max(0, min(r, (x2 - x1) / 2, (y2 - y1) / 2))
+    points = (x1 + r, y1, x2 - r, y1, x2, y1, x2, y1 + r, x2, y2 - r, x2, y2,
+              x2 - r, y2, x1 + r, y2, x1, y2, x1, y2 - r, x1, y1 + r, x1, y1)
+    return canvas.create_polygon(points, smooth=True, splinesteps=12, **kw)
+
+
+class Popout:
+    """What chat.py and MarcusMap need of a ChatBox, in a Tk window."""
+
+    prompt = None               # no line in the world to type into
+    _TK = ('root', 'entry', 'view', 'inp', 'bar', 'placeholder', 'pin', 'images')
+
+    def __init__(self, log=None, near=None, start=True):
+        self.log = log or Log()
+        self.closed = False
+        self.listening = False
+        self._near = near
+        self._todo = queue.Queue()      # to Tk: ('show', entries, status), ('focus',), ('quit',)
+        self._sent = queue.Queue()      # from Tk: typed text
+        self._ready = threading.Event()
+        self.error = None
+        self._thread = None
+        self._show()
+        if start:
+            self._thread = threading.Thread(target=self._run, daemon=True, name='marcus-popout')
+            self._thread.start()
+
+    # ON UNREAL'S THREAD (what chat.py calls on a ChatBox)
+
+    def add(self, who, text, go_on=False):
+        self.log.add(who, text, go_on)
+        self._show()
+
+    def status(self, text):
+        if text != self.log.status:
+            self.log.status = text
+            self._show()
+
+    def update(self):
+        self._show()
+
+    def focus(self):
+        self._todo.put(('focus',))
+
+    def sent(self):
+        """What was typed since last asked."""
+        out = []
+        while not self._sent.empty():
+            out.append(self._sent.get())
+        return out
+
+    def close(self):
+        self.closed = True
+        self._todo.put(('quit',))
+
+    destroy = close
+
+    def _show(self):
+        self._todo.put(('show', [(w, t) for w, t, _ in self.log.entries], self.log.status))
+
+    # ON TK'S THREAD
+
+    def _run(self):
+        try:
+            self._build()
+        except Exception as e:
+            self.error = f'{type(e).__name__}: {e}'
+            self.closed = True
+            self._release()
+            self._ready.set()
+            return
+        self._ready.set()
+        try:
+            self.root.mainloop()
+        finally:
+            windows.discard(getattr(self, '_hwnd', None))
+            self.closed = True
+            self.listening = False
+            self._release()
+
+    def _release(self):
+        """Tk objects must die on this thread: freed on another, Tcl aborts
+        the process ("async handler deleted by the wrong thread")."""
+        for name in self._TK:
+            setattr(self, name, None)
+        import gc
+        gc.collect()
+
+    def p(self, n):
+        """*n* pixels at 96 dpi, at this screen's."""
+        return int(round(n * self._k))
+
+    def _build(self):
+        _tcl_paths()
+        import tkinter as tk
+        from tkinter import font as tkfont
+        from tkinter import ttk
+        root = self.root = tk.Tk()
+        self._k = max(1.0, float(root.tk.call('tk', 'scaling')) / (96 / 72))
+        p = self.p
+        families = set(tkfont.families(root))
+        sans = next((f for f in SANS if f in families), 'TkDefaultFont')
+        serif = next((f for f in SERIF if f in families), sans)
+        self.f_user = (sans, 11)
+        self.f_marcus = (serif, 12)
+        self.f_title = (sans, 12, 'bold')
+        self.f_small = (sans, 10)
+        self.f_status = (sans, 10, 'italic')
+        self.f_mark = (sans, 15)
+        self._line = tkfont.Font(root, font=self.f_user).metrics('linespace')
+
+        root.title(TITLE)
+        root.configure(bg=BG)
+        self.images = self._images()
+        if self.images:
+            root.iconphoto(True, self.images['icon32'], self.images['icon16'])
+        root.minsize(p(300), p(320))
+        size = (p(SIZE[0]), p(SIZE[1]))
+        rect = window_rect(self._near) if self._near else None
+        x, y = place_beside(rect, size, (root.winfo_screenwidth(), root.winfo_screenheight()))
+        root.geometry(f'{size[0]}x{size[1]}+{x}+{y}')
+        root.protocol('WM_DELETE_WINDOW', self._on_close)
+
+        # The top: his mark and name, and two quiet buttons
+        head = tk.Frame(root, bg=BG)
+        head.pack(side='top', fill='x', padx=p(14), pady=(p(10), p(8)))
+        if self.images:
+            tk.Label(head, image=self.images['head'], bg=BG).pack(side='left')
+        tk.Label(head, text=TITLE, fg=FG, bg=BG, font=self.f_title).pack(
+            side='left', padx=(p(8) if self.images else 0, 0))
+        self._flat(head, 'Pop back in', self._on_close).pack(side='right')
+        self.pin = self._flat(head, 'On top', self._toggle_pin)
+        self.pin.pack(side='right', padx=(0, p(4)))
+        tk.Frame(root, bg=RULE, height=1).pack(side='top', fill='x')
+
+        # The bottom: a rounded card to type into, with a send button
+        self.inp = tk.Canvas(root, bg=BG, highlightthickness=0, height=p(80), cursor='xterm')
+        self.inp.pack(side='bottom', fill='x')
+        self.entry = tk.Text(self.inp, height=1, wrap='word', font=self.f_user, relief='flat',
+                             bd=0, bg=CARD, fg=FG, insertbackground=FG, highlightthickness=0,
+                             padx=0, pady=0, undo=True, selectbackground=BUBBLE,
+                             selectforeground=FG)
+        self._entry_at = self.inp.create_window(0, 0, window=self.entry, anchor='nw')
+        self.placeholder = tk.Label(self.entry, text='Reply to Marcus…', fg=DIM, bg=CARD,
+                                    font=self.f_user, bd=0, padx=0, pady=0, cursor='xterm')
+        self.placeholder.place(x=0, y=0)
+        self.placeholder.bind('<Button-1>', lambda e: self.entry.focus_set())
+        self.inp.bind('<Configure>', lambda e: self._draw_input())
+        self.inp.tag_bind('card', '<Button-1>', lambda e: self.entry.focus_set())
+        self.inp.tag_bind('send', '<Button-1>', self._send)
+        self.inp.tag_bind('send', '<Enter>', lambda e: self.inp.configure(cursor='hand2'))
+        self.inp.tag_bind('send', '<Leave>', lambda e: self.inp.configure(cursor='xterm'))
+        self.entry.bind('<Return>', self._send)
+        self.entry.bind('<Shift-Return>', lambda e: None)      # a new line
+        self.entry.bind('<KeyRelease>', lambda e: self._typed())
+        self.entry.bind('<FocusIn>', lambda e: self._listen(True))
+        self.entry.bind('<FocusOut>', lambda e: self._listen(False))
+
+        # The middle: the conversation, drawn on a canvas
+        style = ttk.Style(root)
+        style.theme_use('clam')
+        style.layout('Marcus.Vertical.TScrollbar', [('Vertical.Scrollbar.trough', {
+            'sticky': 'ns',
+            'children': [('Vertical.Scrollbar.thumb', {'expand': '1', 'sticky': 'nswe'})]})])
+        style.configure('Marcus.Vertical.TScrollbar', troughcolor=BG, background=THUMB,
+                        bordercolor=BG, lightcolor=THUMB, darkcolor=THUMB, arrowsize=p(7),
+                        gripcount=0, relief='flat')
+        style.map('Marcus.Vertical.TScrollbar', background=[('active', THUMB_ON)],
+                  lightcolor=[('active', THUMB_ON)], darkcolor=[('active', THUMB_ON)])
+        body = tk.Frame(root, bg=BG)
+        body.pack(side='top', fill='both', expand=True)
+        self.bar = ttk.Scrollbar(body, orient='vertical', style='Marcus.Vertical.TScrollbar')
+        self.view = tk.Canvas(body, bg=BG, highlightthickness=0, yscrollincrement=p(18))
+        self.view.pack(side='left', fill='both', expand=True)
+        self.bar.configure(command=self.view.yview)
+        self.view.configure(yscrollcommand=self._scrolled)
+        self.view.bind('<Configure>', lambda e: self._render(*self._shown))
+        root.bind_all('<MouseWheel>', self._wheel)
+
+        self._shown = ([], '')
+        self._count = 0
+        self._spin = None
+        self._ticks = 0
+        self._pinned = True
+        self._toggle_pin(set_to=True)
+        root.update_idletasks()
+        try:
+            self._hwnd = int(root.wm_frame(), 16)
+            windows.add(self._hwnd)
+            self._caption()
+        except (ValueError, TypeError):
+            self._hwnd = None
+        self.entry.focus_set()
+        self._typed()
+        root.after(POLL, self._poll)
+
+    def _images(self):
+        """The logo in the sizes the window needs, as Tk images; {} without
+        Pillow or the file. 'spin' is the logo turning, a frame a turn."""
+        try:
+            from PIL import ImageTk
+            p = self.p
+
+            def tk_image(size, angle=0.0):
+                return ImageTk.PhotoImage(logo(size, angle=angle), master=self.root)
+
+            return {'head': tk_image(p(26)), 'big': tk_image(p(84)),
+                    'icon32': tk_image(32), 'icon16': tk_image(16),
+                    'spin': [tk_image(p(20), -360.0 * i / SPIN) for i in range(SPIN)]}
+        except (ImportError, OSError, ValueError) as e:
+            print(f'marcus popout: no logo ({type(e).__name__}: {e})')
+            return {}
+
+    def _caption(self):
+        """The title bar in the window's colour (Windows 11; elsewhere nothing)."""
+        try:
+            import ctypes
+            r, g, b = (int(BG[i:i + 2], 16) for i in (1, 3, 5))
+            colour = ctypes.c_int(r | g << 8 | b << 16)
+            ctypes.windll.dwmapi.DwmSetWindowAttribute(
+                self._hwnd, 35, ctypes.byref(colour), ctypes.sizeof(colour))
+        except (AttributeError, OSError):
+            pass
+
+    def _flat(self, parent, text, command):
+        """A quiet button: words that get a background under the mouse."""
+        import tkinter as tk
+        b = tk.Label(parent, text=text, fg=DIM, bg=BG, font=self.f_small, cursor='hand2',
+                     padx=self.p(10), pady=self.p(4))
+        b.bind('<Enter>', lambda e: b.configure(bg=HOVER))
+        b.bind('<Leave>', lambda e: b.configure(bg=BG))
+        b.bind('<Button-1>', lambda e: command())
+        return b
+
+    def _toggle_pin(self, set_to=None):
+        self._pinned = (not self._pinned) if set_to is None else set_to
+        self.root.attributes('-topmost', self._pinned)
+        self.pin.configure(text='● On top' if self._pinned else '○ On top',
+                           fg=ACCENT if self._pinned else DIM)
+
+    def _listen(self, on):
+        self.listening = on
+
+    # TYPING
+
+    def _typed(self):
+        if self.entry.get('1.0', 'end-1c'):
+            self.placeholder.place_forget()
+        else:
+            self.placeholder.place(x=0, y=0)
+        self.root.after_idle(self._draw_input)
+
+    def _draw_input(self):
+        c, p = self.inp, self.p
+        if c is None:
+            return
+        w = c.winfo_width()
+        if w < 20:
+            return
+        try:
+            breaks = self.entry.count('1.0', 'end-1c', 'displaylines')
+            lines = 1 + (breaks[0] if isinstance(breaks, tuple) else breaks or 0)
+        except Exception:
+            lines = 1
+        lines = max(1, min(MAX_LINES, lines))
+        margin, pad, button = p(14), p(14), p(32)
+        text_h = lines * self._line
+        card_h = max(text_h + 2 * pad, button + 2 * p(9))
+        height = card_h + margin + p(6)
+        if int(c.cget('height')) != height:
+            c.configure(height=height)
+        x1, y1, x2, y2 = margin, p(6), w - margin, p(6) + card_h
+        c.delete('card')
+        rounded(c, x1, y1 + p(2), x2, y2 + p(2), p(18), fill=SHADOW, outline='', tags='card')
+        rounded(c, x1, y1, x2, y2, p(18), fill=CARD, outline=RULE, width=1, tags='card')
+        c.coords(self._entry_at, x1 + pad + p(2), y1 + (card_h - text_h) / 2)
+        c.itemconfigure(self._entry_at, width=max(10, x2 - x1 - 2 * pad - button - p(8)),
+                        height=text_h)
+        ready = bool(self.entry.get('1.0', 'end-1c').strip())
+        bx2, by2 = x2 - p(9), y2 - p(9)
+        rounded(c, bx2 - button, by2 - button, bx2, by2, p(10), outline='',
+                fill=ACCENT if ready else ACCENT_OFF, tags=('card', 'send'))
+        c.create_text(bx2 - button / 2, by2 - button / 2, text='↑', fill='white',
+                      font=(self.f_user[0], 14, 'bold'), tags=('card', 'send'))
+
+    def _send(self, event=None):
+        text = self.entry.get('1.0', 'end-1c').strip()
+        if text:
+            self.entry.delete('1.0', 'end')
+            self._sent.put(text)
+        self._typed()
+        return 'break'
+
+    def _answer(self, word):
+        self._sent.put(word)
+
+    def _copy(self, words):
+        self.root.clipboard_clear()
+        self.root.clipboard_append(words)
+
+    def _on_close(self):
+        self.closed = True
+        self.root.destroy()
+
+    # SHOWING
+
+    def _scrolled(self, first, last):
+        """The scrollbar only when there is something to scroll."""
+        self.bar.set(first, last)
+        if float(first) <= 0.0 and float(last) >= 1.0:
+            self.bar.pack_forget()
+        elif not self.bar.winfo_ismapped():
+            self.bar.pack(side='right', fill='y', before=self.view)
+
+    def _wheel(self, event):
+        if self.view is not None and self.view.yview() != (0.0, 1.0):
+            self.view.yview_scroll(int(-event.delta / 40), 'units')
+
+    def _poll(self):
+        if self.root is None:
+            return
+        show = None
+        while not self._todo.empty():
+            item = self._todo.get()
+            if item[0] == 'quit':
+                self.root.destroy()
+                return
+            if item[0] == 'show':
+                show = item[1:]
+            elif item[0] == 'focus':
+                self.root.deiconify()
+                self.root.lift()
+                self.entry.focus_force()
+        if show is not None and show != self._shown:
+            self._render(*show)
+        self._ticks += 1
+        if self._spin is not None:
+            if self.images:
+                frames = self.images['spin']
+                self.view.itemconfigure(self._spin, image=frames[self._ticks % len(frames)])
+            elif self._ticks % 2 == 0:
+                self.view.itemconfigure(self._spin, text=DOTS[self._ticks // 2 % len(DOTS)])
+        self.root.after(POLL, self._poll)
+
+    def _render(self, entries, status):
+        self._shown = (entries, status)
+        c, p = self.view, self.p
+        width = c.winfo_width()
+        if width < 50:
+            return
+        follow = c.yview()[1] >= 0.999 or len(entries) != self._count
+        self._count = len(entries)
+        c.delete('all')
+        self._spin = None
+        side, y = p(22), p(20)
+        across = width - 2 * side
+
+        if not entries and not status:
+            mid = c.winfo_height() / 2
+            if self.images:
+                c.create_image(width / 2, mid - p(30), image=self.images['big'])
+            c.create_text(width / 2, mid + p(34), text='Say hello to Marcus', fill=DIM,
+                          font=(self.f_marcus[0], 15))
+
+        for i, (who, words) in enumerate(entries):
+            tag = f'm{i}'
+            if who == 'You':
+                px, py = p(14), p(9)
+                t = c.create_text(0, 0, text=words, font=self.f_user, fill=FG, anchor='nw',
+                                  width=int(across * 0.8) - 2 * px, tags=tag)
+                x1, y1, x2, y2 = c.bbox(t)
+                bw, bh = (x2 - x1) + 2 * px, (y2 - y1) + 2 * py
+                c.coords(t, width - side - bw + px, y + py)
+                bubble = rounded(c, width - side - bw, y, width - side, y + bh, p(18),
+                                 fill=BUBBLE, outline='', tags=tag)
+                c.tag_lower(bubble, t)
+                y += bh + p(20)
+            else:
+                t = c.create_text(side, y, text=words, font=self.f_marcus, fill=FG,
+                                  anchor='nw', width=across, tags=tag)
+                y = c.bbox(t)[3] + p(22)
+            c.tag_bind(tag, '<Double-Button-1>', lambda e, w=words: self._copy(w))
+
+        if status and status.rstrip().endswith(ASK):
+            y = self._question(status.rstrip()[:-len(ASK)].rstrip(), side, y, across)
+        elif status:
+            label, working = status_label(status)
+            if working:
+                if self.images:
+                    self._spin = c.create_image(side, y, anchor='nw',
+                                                image=self.images['spin'][0])
+                else:
+                    self._spin = c.create_text(side, y, text=DOTS[0], fill=ACCENT,
+                                               anchor='nw', font=(self.f_mark[0], 13))
+                t = c.create_text(side + p(24), y + p(2), text=label, fill=DIM, anchor='nw',
+                                  font=self.f_status, width=across - p(24))
+            else:
+                t = c.create_text(side, y, text=label, fill=ERROR, anchor='nw',
+                                  font=self.f_small, width=across)
+            y = c.bbox(t)[3] + p(16)
+
+        c.configure(scrollregion=(0, 0, width, y))
+        if follow:
+            c.yview_moveto(1.0)
+
+    def _question(self, text, side, y, across):
+        """What he asks to be allowed, on a card with Yes and No."""
+        c, p = self.view, self.p
+        pad = p(16)
+        t = c.create_text(side + pad, y + pad, text=text, font=self.f_user, fill=FG,
+                          anchor='nw', width=across - 2 * pad)
+        top = c.bbox(t)[3] + p(14)
+        x = side + pad
+        for word, fill, ink, outline in (('Yes', ACCENT, 'white', ''), ('No', CARD, FG, RULE)):
+            tag = f'ask_{word}'
+            label = c.create_text(0, 0, text=word, font=(self.f_user[0], 10, 'bold'),
+                                  fill=ink, anchor='nw', tags=tag)
+            x1, y1, x2, y2 = c.bbox(label)
+            bw, bh = (x2 - x1) + p(32), (y2 - y1) + p(12)
+            c.coords(label, x + p(16), top + p(6))
+            back = rounded(c, x, top, x + bw, top + bh, p(10), fill=fill,
+                           outline=outline or fill, tags=tag)
+            c.tag_lower(back, label)
+            c.tag_bind(tag, '<Button-1>', lambda e, w=word.lower(): self._answer(w))
+            c.tag_bind(tag, '<Enter>', lambda e: c.configure(cursor='hand2'))
+            c.tag_bind(tag, '<Leave>', lambda e: c.configure(cursor=''))
+            x += bw + p(8)
+        bottom = top + bh + pad
+        card = rounded(c, side, y, side + across, bottom, p(16), fill=CARD, outline=RULE)
+        c.tag_lower(card)
+        return bottom + p(18)

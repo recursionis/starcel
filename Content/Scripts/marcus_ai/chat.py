@@ -45,16 +45,21 @@ def _log(text, warning=False):
 
 
 def in_game():
-    """Is a window of this process the one that the user is in?"""
+    """Is a window of this process the one that the user is in? (Not the
+    popped out chat window, which is ours but not the game.)"""
     try:
         import ctypes
         from ctypes import wintypes
+        from marcus_ai import popout
         user32 = ctypes.WinDLL('user32')
         user32.GetForegroundWindow.restype = wintypes.HWND
         user32.GetWindowThreadProcessId.argtypes = [wintypes.HWND,
                                                     ctypes.POINTER(wintypes.DWORD)]
         pid = wintypes.DWORD()
-        user32.GetWindowThreadProcessId(user32.GetForegroundWindow(), ctypes.byref(pid))
+        front = user32.GetForegroundWindow()
+        if front and front in popout.windows:
+            return False
+        user32.GetWindowThreadProcessId(front, ctypes.byref(pid))
         return pid.value == os.getpid()
     except (AttributeError, ImportError, OSError):
         return True                 # not Windows, where typing isn't read that way
@@ -261,7 +266,8 @@ class Marcus:
         mind = self.body.mind
         mind.mode = ('talk' if self.body.mouth.speaking else
                      'think' if self._thinking or self._waiting else
-                     'listen' if self.typing else 'idle')
+                     'listen' if self.typing or getattr(self.box, 'listening', False)
+                     else 'idle')
         if mind.mode != 'idle' and self.body.target is None:
             self.body.face_player = True
         elif mind.mode == 'idle':

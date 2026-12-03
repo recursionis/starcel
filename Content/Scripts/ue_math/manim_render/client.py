@@ -31,7 +31,7 @@ from ue_math.manim_render.actors import TO_UE, matrix_rotator
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 EXAMPLES_PATH = os.path.join(HERE, 'examples.py')
-RENDERER_VERSION = 3            # bump with any change to what is recorded
+RENDERER_VERSION = 4            # bump with any change to what is recorded
 FRAME_W, FRAME_H = 128 / 9, 8.0 # manim's frame
 POLL = 0.25                     # seconds between looks at the index
 
@@ -477,23 +477,40 @@ class UnrealView:
         from ue_math.manim_render.stage import Stage
         from ue_math.ue_math_plotter import UnrealActorFactory
         from unreal_engine_tools import get_world
-        self.origin, self.uu, self.label = location, uu, label
+        self._origin, self.uu, self.label = location, uu, label
         self.world = get_world()
         self.stage = Stage(self.world, self._place)
         self.factory = UnrealActorFactory(self.world, location)
         self.load, self.show, self.unload = (
             self.stage.load, self.stage.show, self.stage.clear)
         r = max(0.35 * uu, 12.0)
-        sphere = self.factory.spawn_sphere(
-            self._at((-FRAME_W / 2 - 0.6, -FRAME_H / 2 + 0.5, 0.3)), r, COLORS['baking'])
+        self._sphere_at = self._at((-FRAME_W / 2 - 0.6, -FRAME_H / 2 + 0.5, 0.3))
+        sphere = self.factory.spawn_sphere(self._sphere_at, r, COLORS['baking'])
         if sphere is None:
             raise RuntimeError('could not spawn the sphere')
+        self.sphere = sphere
         self.mid = self.factory._last_mid
         self.button = Button(sphere, f'manim {label}', on_click)
         icon_picker.register(self.button)
         self.pc = self.panel = None
         if panel:
             self._make_panel()
+
+    @property
+    def origin(self):
+        """Centre of manim's frame, now. Origin rebasing (WORLD TRANSLATION in
+        the log) moves every actor at once, so a location remembered from spawn
+        time goes stale: the scene would jump away when it starts to play.
+        The sphere is moved only by that, so it says where the frame is."""
+        sphere = getattr(self, 'sphere', None)
+        if sphere is not None:
+            try:
+                from unreal_engine import FVector
+                p, d = sphere.get_actor_location(), self._sphere_at
+                return FVector(p.x - d.x, p.y - d.y, p.z - d.z)
+            except Exception:                   # gone (level change)
+                pass
+        return self._origin
 
     def _at(self, p):
         """Manim coordinates -> FVector relative to the origin."""

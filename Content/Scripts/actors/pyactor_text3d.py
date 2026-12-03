@@ -114,8 +114,16 @@ class PyActorText3D:
     _user32 = None
     _kernel32 = None
     _WIN32_TYPING_OK = False
-    # 256-byte rising-edge tracker for the keyboard poll.
+    # 256-byte rising-edge tracker for the keyboard poll (fallback path).
     _prev_vk_down = bytearray(256)
+    # Buffered Raw Input reader (raw_keyboard.RawKeyboard) — preferred over
+    # per-frame polling because it never drops keys when frames are slow.
+    _raw_kb = None
+    # Key-state snapshot of the event being dispatched (bytes(256), 0x80 =
+    # down), so modifiers are read as they were at key-press time.
+    _event_kb = None
+    # VKs whose initial press was typed into a cell; only these auto-repeat.
+    _dispatched_down = set()
     # Rising-edge tracker for the LMB poll (replaces input_manager).
     _prev_lbutton_down = False
     # Mouse selection state: actor being drag-selected (LMB held after a
@@ -1090,6 +1098,21 @@ class PyActorText3D:
             cls._WIN32_TYPING_OK = False
             ue.log_warning(f'PyActorText3D: ctypes typing unavailable ({e})')
 
+        # Buffered keyboard: keeps every keystroke (in order) even when a
+        # frame takes longer than the key is held.  Falls back to polling.
+        if cls._WIN32_TYPING_OK:
+            try:
+                import raw_keyboard
+                cls._raw_kb = raw_keyboard.start()
+                cls._dispatched_down = set()
+                if cls._raw_kb is None:
+                    ue.log_warning('PyActorText3D: Raw Input unavailable, '
+                                   'using per-frame key polling')
+            except Exception as e:
+                cls._raw_kb = None
+                ue.log_warning(f'PyActorText3D: Raw Input failed ({e}), '
+                               'using per-frame key polling')
+
         # Spawn PyActorGlobalClick + attach the global tick.  Hook the
         # renderer-refit-on-unfocus behaviour via add_unfocus_handler so
         # focus state stays single-sourced on PyActorGlobalClick.
@@ -1580,34 +1603,45 @@ class PyActorText3D:
 
     @classmethod
     def _build_kb_state(cls):
-        """256-byte keyboard state for ToUnicode.  High bit=down, low bit=toggle."""
+        """256-byte keyboard state for ToUnicode.  High bit=down, low bit=toggle.
+        Uses the dispatched event's snapshot when there is one."""
         buf = (cls._ctypes.c_ubyte * 256)()
-        for vk in range(256):
-            if cls._user32.GetAsyncKeyState(vk) & 0x8000:
-                buf[vk] = 0x80
+        snap = cls._event_kb
+        if snap is not None:
+            for vk in range(256):
+                buf[vk] = snap[vk] & 0x80
+        else:
+            for vk in range(256):
+                if cls._user32.GetAsyncKeyState(vk) & 0x8000:
+                    buf[vk] = 0x80
         for tvk in (0x14, 0x90, 0x91):   # Caps / Num / Scroll lock
             if cls._user32.GetKeyState(tvk) & 0x0001:
                 buf[tvk] |= 0x01
         return buf
 
     @classmethod
+    def _vk_down(cls, vk):
+        """Key state at the time of the event being dispatched, else live."""
+        snap = cls._event_kb
+        if snap is not None:
+            return bool(snap[vk] & 0x80)
+        return cls._WIN32_TYPING_OK and bool(cls._user32.GetAsyncKeyState(vk) & 0x8000)
+
+    @classmethod
     def _ctrl_down(cls):
-        return cls._WIN32_TYPING_OK and bool(cls._user32.GetAsyncKeyState(0x11) & 0x8000)
+        return cls._vk_down(0x11)
 
     @classmethod
     def _shift_held(cls):
-        return cls._WIN32_TYPING_OK and bool(cls._user32.GetAsyncKeyState(0x10) & 0x8000)
+        return cls._vk_down(0x10)
 
     @classmethod
     def _alt_down(cls):
-        return cls._WIN32_TYPING_OK and bool(cls._user32.GetAsyncKeyState(0x12) & 0x8000)
+        return cls._vk_down(0x12)
 
     @classmethod
     def _win_down(cls):
-        if not cls._WIN32_TYPING_OK:
-            return False
-        return (bool(cls._user32.GetAsyncKeyState(0x5B) & 0x8000)
-                or bool(cls._user32.GetAsyncKeyState(0x5C) & 0x8000))
+        return cls._vk_down(0x5B) or cls._vk_down(0x5C)
 
     # ---- Caret navigation ----
 
@@ -2157,11 +2191,76 @@ class PyActorText3D:
                 if c and ord(c) >= 0x20:
                     cls._handle_typed_char(c)
 
+    # Numpad scan codes (no E0 prefix) -> VK when NumLock is on.  Raw Input
+    # may report the navigation VK (Home/Up/...) for these; ToUnicode needs
+    # VK_NUMPADn to produce the digit.
+    _NUMPAD_SCAN_TO_VK = {
+        0x47: 0x67, 0x48: 0x68, 0x49: 0x69, 0x4B: 0x64, 0x4C: 0x65,
+        0x4D: 0x66, 0x4F: 0x61, 0x50: 0x62, 0x51: 0x63, 0x52: 0x60,
+        0x53: 0x6E,
+    }
+
+    @classmethod
+    def _mark_held_keys_seen(cls):
+        """Don't type keys that are already down (e.g. the hotkey that just
+        spawned/focused a cell).  Call right before giving a cell focus."""
+        if not cls._WIN32_TYPING_OK:
+            return
+        try:
+            for vk in range(256):
+                if cls._user32.GetAsyncKeyState(vk) & 0x8000:
+                    cls._prev_vk_down[vk] = 1
+        except Exception:
+            pass
+        if cls._raw_kb is not None:
+            cls._raw_kb.drain()            # discard anything already queued
+            cls._dispatched_down.clear()   # held keys won't auto-repeat in
+
+    @classmethod
+    def _dispatch_raw_events(cls, events):
+        """Feed buffered key events to _on_vk_rise in the order typed."""
+        for ev in events:
+            vk = ev.vk
+            if not ev.down:
+                cls._dispatched_down.discard(vk)
+                continue
+            if cls._get_focused() is None:   # re-checked: Esc unfocuses
+                continue
+            if ev.repeat:
+                # Auto-repeat only keys whose first press went to a cell,
+                # and never Ctrl chords (held Ctrl+S / Ctrl+V).
+                if vk not in cls._dispatched_down or ev.kb_state[0x11] & 0x80:
+                    continue
+            cls._dispatched_down.add(vk)
+            kb = ev.kb_state
+            if (not ev.flags & 0x02 and ev.make_code in cls._NUMPAD_SCAN_TO_VK
+                    and not kb[0x10] & 0x80):
+                try:
+                    if cls._user32.GetKeyState(0x90) & 0x0001:   # NumLock on
+                        vk = cls._NUMPAD_SCAN_TO_VK[ev.make_code]
+                except Exception:
+                    pass
+            cls._event_kb = kb
+            try:
+                cls._on_vk_rise(vk)
+            except Exception as e:
+                ue.log_warning(f'PyActorText3D: key {vk:#x} failed: {e}')
+            finally:
+                cls._event_kb = None
+
     @classmethod
     def _poll_keyboard(cls):
         """Call each tick.  Fires character events on rising edges while focused."""
         if not cls._WIN32_TYPING_OK:
             return
+        raw = cls._raw_kb
+        if raw is not None:
+            if raw.alive:
+                cls._dispatch_raw_events(raw.drain())
+                return
+            ue.log_warning('PyActorText3D: Raw Input reader stopped, '
+                           'falling back to per-frame key polling')
+            cls._raw_kb = None
         curr = bytearray(256)
         for vk in range(256):
             if cls._user32.GetAsyncKeyState(vk) & 0x8000:

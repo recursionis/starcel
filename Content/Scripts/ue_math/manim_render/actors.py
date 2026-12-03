@@ -10,7 +10,7 @@ Unreal draws everything; manim only says what there is and how it moves.
     Dot, DotCloud, GlowDot    sphere
     arrows                    cylinder and cone
     filled rectangle, circle  cube, cylinder (both flat)
-    letters of Text and Tex   Text3D, where the letter is recognised
+    glyphs of Text and Tex    solid 3D characters, as spawn_latex makes
     other fills, surfaces     mesh (Part, see geometry), vertex coloured
 
 Coordinates in a row are Unreal's, 100 UU per manim unit, relative to the
@@ -90,64 +90,6 @@ def rod(a, b, radius, rgba, tip=None) -> Optional[np.ndarray]:
         return None
     r = (tip if tip is not None else radius) / 50.0
     return solid((a + b) / 2, axis_rotator(d / n), (r, r, n / 100.0), rgba)
-
-
-# LETTERS
-
-class Letters:
-    """Recognises a letter's outline wherever and however large it is drawn,
-    by its area, centre and second moments relative to its bounding box."""
-
-    TOLERANCE = 0.012
-
-    def __init__(self):
-        self.table = np.zeros((0, 7))
-        self.chars: List[str] = []
-
-    @staticmethod
-    def signature(points) -> Optional[np.ndarray]:
-        seg = geo.flatten(np.asarray(points, float))
-        if len(seg) < 3:
-            return None
-        lo, hi = seg.a[:, :2].min(axis=0), seg.a[:, :2].max(axis=0)
-        size = hi - lo
-        if size.min() < 1e-6:
-            return None
-        # Open subpaths are closed by a fill, so close them here as well
-        a, b = (seg.a[:, :2] - lo) / size, (seg.b[:, :2] - lo) / size
-        ends = np.flatnonzero(np.append(seg.sub[1:] != seg.sub[:-1], True))
-        starts = np.append(0, ends[:-1] + 1)
-        a, b = np.vstack([a, b[ends]]), np.vstack([b, a[starts]])
-        x, y, u, v = a[:, 0], a[:, 1], b[:, 0], b[:, 1]
-        c = x * v - u * y
-        area = c.sum() / 2
-        if abs(area) < 1e-4:
-            return None
-        s = np.sign(area)
-        return s * np.array([
-            s * math.atan2(size[0], size[1]) / 1.5, area,
-            ((x + u) * c).sum() / 6, ((y + v) * c).sum() / 6,
-            ((x*x + x*u + u*u) * c).sum() / 12, ((y*y + y*v + v*v) * c).sum() / 12,
-            ((x*v + 2*x*y + 2*u*v + u*y) * c).sum() / 24])
-
-    def learn(self, points, char: str):
-        s = self.signature(points)
-        if s is not None and self.find(points) is None:
-            self.table = np.vstack([self.table, s])
-            self.chars.append(char)
-
-    def find(self, points) -> Optional[str]:
-        if not self.chars:
-            return None
-        s = self.signature(points)
-        if s is None:
-            return None
-        d = np.abs(self.table - s).max(axis=1)
-        i = int(np.argmin(d))
-        return self.chars[i] if d[i] < self.TOLERANCE else None
-
-
-LETTERS = Letters()
 
 
 # ONE MOBJECT
@@ -261,12 +203,6 @@ def fill(mob, box, dz) -> Optional[List[Tuple[str, np.ndarray]]]:
     off = np.array([0, 0, dz])
     if box is not None and ((pts[:, :2] < box[0]).any() or (pts[:, :2] > box[1]).any()):
         return None                             # has to be cut off
-    char = LETTERS.find(pts)
-    if char is not None:
-        lo, hi = pts.min(axis=0), pts.max(axis=0)
-        w, h = (hi - lo)[:2] * UNIT
-        return [('text', np.append(solid(ue((lo + hi) / 2 + off), (0, 0, 0),
-                                         (THIN * UNIT, w, h), rgb), ord(char)))]
     round_ = circle(pts)
     if round_ is not None:
         c, n, r = round_
@@ -329,6 +265,13 @@ def frame_actors(mobjects, camera_frame, cache: geo.PartCache, warn):
         dz = i * step if flat and (hud or world_box is not None) else 0.0
         name = type(mob).__name__
         try:
+            if isinstance(mob, VMobject) and kind == 'fill' and getattr(mob, 'latex_em', 0):
+                # a glyph of Tex or Text: a solid character, as spawn_latex draws it
+                em = mob.latex_em * geo.glyph_size(pts)
+                key = geo._digest('latex', pts, hud, dz, mob.data['fill_rgba'])
+                parts += cache.get(key, lambda: _keyed(
+                    [p.shifted(dz) for p in geo.latex_parts(mob, em)], key, hud))
+                continue
             if isinstance(mob, VMobject):
                 data = ([mob.data['fill_rgba']] if kind == 'fill' else
                         [mob.data['stroke_rgba'], mob.data['stroke_width']])

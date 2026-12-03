@@ -1839,13 +1839,7 @@ def spawn_focused_text3d_executor(text='', distance=400.0, focus_delay=0.1):
     PyActorText3D._ensure_global_typing()
     # The key that triggered this spawn may still be held; mark every
     # currently-down key as already seen so it isn't typed into the new cell.
-    try:
-        if PyActorText3D._WIN32_TYPING_OK:
-            for vk in range(256):
-                if PyActorText3D._user32.GetAsyncKeyState(vk) & 0x8000:
-                    PyActorText3D._prev_vk_down[vk] = 1
-    except Exception:
-        pass
+    PyActorText3D._mark_held_keys_seen()
 
     def _focus(_dt):
         try:
@@ -1946,13 +1940,7 @@ def focus_text3d(child, focus_delay=0.1, log_msg='Text3D focused'):
 
     PyActorText3D.register_actor(child)
     PyActorText3D._ensure_global_typing()
-    try:
-        if PyActorText3D._WIN32_TYPING_OK:
-            for vk in range(256):
-                if PyActorText3D._user32.GetAsyncKeyState(vk) & 0x8000:
-                    PyActorText3D._prev_vk_down[vk] = 1
-    except Exception:
-        pass
+    PyActorText3D._mark_held_keys_seen()
 
     def _focus(_dt):
         try:

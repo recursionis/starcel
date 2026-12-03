@@ -23,6 +23,10 @@ Usage:
     Drag the grip under the box to make it taller or shorter: Marcus takes
     the rest. The mouse wheel over Marcus does the same a line at a time
     (up: Marcus bigger). The size is kept in Saved/Marcus/layout.json.
+    The Pop button beside the line to type into moves the chat into a
+    window of its own (marcus_ai/popout.py) and Marcus takes the whole
+    720x1280; closing that window, or its Pop back in, brings the box back.
+    Which it was is kept too.
     G  gizmo     =  Python executor     T  transparent window
 """
 
@@ -66,11 +70,12 @@ def _is_scenery(actor):
     return False
 
 
-def framing(feet, box_width, box_height, view):
+def framing(feet, box_width, box_height, view, gap=GAP):
     """(camera location, box location, Marcus's scale) for his *feet* (x, y, z)
     and a box of that size in UU, in a window *view* (width, height) pixels.
     The box is as wide as the window allows and its top at the top; his feet
-    are on the bottom edge, and he is as tall as fits under the box. Only when
+    are on the bottom edge, and he is as tall as fits under the box (*gap*
+    above his head: 0 and a box_height of 0 when there is no box). Only when
     he would be smaller than MIN_HEIGHT does the camera back off instead.
     The camera looks along +X, FOV degrees across (Unreal keeps the
     horizontal field of view when a window changes shape)."""
@@ -78,11 +83,11 @@ def framing(feet, box_width, box_height, view):
     across = math.tan(math.radians(FOV / 2))
     down = across * view[1] / max(1, view[0])          # tan of half the vertical FOV
     distance = (box_width / 2 + SIDE) / across
-    height = 2 * distance * down - TOP - box_height - GAP   # what is left for him
+    height = 2 * distance * down - TOP - box_height - gap   # what is left for him
     if height < MIN_HEIGHT:
         height = MIN_HEIGHT
-        distance = (MIN_HEIGHT + GAP + box_height + TOP) / (2 * down)
-    return ((x - distance, y, z + distance * down), (x, y, z + height + GAP),
+        distance = (MIN_HEIGHT + gap + box_height + TOP) / (2 * down)
+    return ((x - distance, y, z + distance * down), (x, y, z + height + gap),
             height / HEAD)
 
 
@@ -100,7 +105,7 @@ class Main:
 
     def begin_play(self):
         global _begin_play_ran
-        self.box = None
+        self.box = self.popout = None
         if _begin_play_ran:
             return          # BeginPlay can come twice when the editor reloads modules
         _begin_play_ran = True
@@ -187,21 +192,62 @@ class Main:
     def _spawn(self):
         from marcus_ai import config
         from marcus_ai.chat import marcus
-        from marcus_ai.chatbox import ChatBox
         from marcus_ai.game import spawn_marcus
         self.marcus = marcus
-        rows = self._saved_rows()
-        self.box = ChatBox(FVector(*MARCUS), 0.0, BOX_SCALE, shell=marcus,
-                           rows=rows if rows is not None else 0)
-        if rows is None:                    # at first: Marcus at SCALE
-            self.box.set_rows(self._rows_for(self._room() - HEAD * SCALE - GAP - TOP))
+        self._make_box()
         self.box.log.load(config.load_history())
         self.box.update()
-        marcus.box = self.box
         marcus.always_face = True           # the camera is always in front of him
         spawn_marcus(FVector(*MARCUS), FRotator(0, 0, 180), SCALE)
         self.scale = SCALE
         self._frame()
+
+    def _make_box(self, log=None):
+        """The chat box in the world, with the conversation *log* if given."""
+        from marcus_ai.chatbox import ChatBox
+        rows = self._saved_rows()
+        self.box = ChatBox(FVector(*MARCUS), 0.0, BOX_SCALE, shell=self.marcus,
+                           rows=rows if rows is not None else 0)
+        if log is not None:
+            log.rows = self.box.log.rows
+            self.box.log = log
+        if rows is None:                    # at first: Marcus at SCALE
+            rows = self._rows_for(self._room() - HEAD * SCALE - GAP - TOP)
+        self.box.set_rows(rows)
+        self.marcus.box = self.box
+
+    # POPPING OUT
+
+    def pop_out(self):
+        """The chat into a window of its own; Marcus takes the whole window."""
+        from marcus_ai.popout import Popout, foreground
+        if self.popout is not None or self.box is None:
+            return
+        if self.marcus.typing:
+            from actors.pyactor_text3d import PyActorText3D
+            PyActorText3D._unfocus()
+        self.popout = Popout(self.box.log, near=foreground())
+        self.box.destroy()
+        self.box, self.marcus.box = None, self.popout
+        self._save_layout()
+
+    def pop_in(self):
+        """The chat box back in the world."""
+        popout, self.popout = self.popout, None
+        if popout is None:
+            return
+        popout.close()
+        if popout.error:
+            ue.log_warning(f'marcus_map: no chat window: {popout.error}')
+        self._make_box(popout.log)
+        self._save_layout()
+        self.marcus.chat()
+
+    def _popout_tick(self):
+        for text in self.popout.sent():
+            self.marcus(text)
+        if self.popout.closed:
+            self.pop_in()
 
     # EACH TICK
 
@@ -215,22 +261,32 @@ class Main:
     def _room(self):
         """UU from the bottom edge of the window to the top."""
         across = math.tan(math.radians(FOV / 2))
-        return 2 * (self.box.width / 2 + SIDE) / across * across * self.view[1] / self.view[0]
+        return 2 * (self._box_width() / 2 + SIDE) / across * across * self.view[1] / self.view[0]
+
+    @staticmethod
+    def _box_width():
+        """UU across the chat box; the framing keeps it when the box is popped out."""
+        from marcus_ai import chatbox
+        return chatbox.WIDTH * BOX_SCALE
 
     def _rows_for(self, box_height):
         from marcus_ai import chatbox
-        s = self.box.s
-        return rows_for(box_height, self.box.width, self.view, chatbox.LINE * s,
+        s = BOX_SCALE
+        return rows_for(box_height, self._box_width(), self.view, chatbox.LINE * s,
                         (3 * chatbox.MARGIN + chatbox.FIELD) * s)
 
     def _frame(self):
         """Camera, box and Marcus's size where framing() says, for where he is."""
         self.view = self._view()
         here = self.marcus.actor.get_actor_location() if self.marcus.actor else FVector(*MARCUS)
-        camera, box, scale = framing((here.x, here.y, here.z), self.box.width,
-                                     self.box.height, self.view)
+        if self.box is not None:
+            camera, box, scale = framing((here.x, here.y, here.z), self.box.width,
+                                         self.box.height, self.view)
+            self.box.place(FVector(*box), self.marcus.typing)
+        else:                               # popped out: he has it all
+            camera, _, scale = framing((here.x, here.y, here.z), self._box_width(), 0.0,
+                                       self.view, gap=0.0)
         self.camera.set_actor_location(FVector(*camera))
-        self.box.place(FVector(*box), self.marcus.typing)
         if self.marcus.actor is not None and abs(scale - self.scale) > 1e-3:
             self.scale = scale
             self.marcus.actor.set_actor_scale(FVector(scale, scale, scale))
@@ -252,23 +308,36 @@ class Main:
 
     # RESIZING
 
-    def _saved_rows(self):
+    @staticmethod
+    def _layout():
+        """What layout.json says: {'rows': lines of the box, 'popout': popped out?}"""
         import json
         from marcus_ai import config
         try:
             with open(config.path('layout.json'), encoding='utf-8') as fh:
-                return int(json.load(fh)['rows'])
-        except (OSError, ValueError, KeyError, TypeError):
+                data = json.load(fh)
+            return data if isinstance(data, dict) else {}
+        except (OSError, ValueError):
+            return {}
+
+    def _saved_rows(self):
+        try:
+            return int(self._layout()['rows'])
+        except (KeyError, TypeError, ValueError):
             return None
 
-    def _save_rows(self):
+    def _save_layout(self):
         import json
         import os
         from marcus_ai import config
+        data = self._layout()
+        if self.box is not None:
+            data['rows'] = self.box.log.rows
+        data['popout'] = self.popout is not None
         try:
             os.makedirs(config.DIR, exist_ok=True)
             with open(config.path('layout.json'), 'w', encoding='utf-8') as fh:
-                json.dump({'rows': self.box.log.rows}, fh)
+                json.dump(data, fh)
         except OSError as e:
             ue.log_warning(f'marcus_map: could not keep the size: {e}')
 
@@ -292,25 +361,30 @@ class Main:
         """The mouse wheel over Marcus: up makes him bigger."""
         from click_helpers import cursor_hit_actor
         from marcus_ai.chat import in_game
-        if not in_game() or self.marcus.actor is None:
+        if not in_game() or self.marcus.actor is None or self.box is None:
             return
         pc = self.uobject.get_player_controller()
         if cursor_hit_actor(self.marcus.actor, pc) == self.marcus.actor:
             self.resize(self.box.log.rows + step)
-            self._save_rows()
+            self._save_layout()
 
     def _drag_grip(self):
-        """Dragging the grip under the box sets its height."""
+        """Dragging the grip under the box sets its height; its Pop button pops it out."""
         from click_helpers import cursor_hit_actor, is_mouse_down
+        from gizmo_edit_mode import GizmoEditMode
         pc = self.uobject.get_player_controller()
         down = is_mouse_down(pc)
         pressed, self._mouse_was_down = down and not self._mouse_was_down, down
+        if (pressed and getattr(GizmoEditMode, 'active', None) is None
+                and cursor_hit_actor(self.box.button, pc) == self.box.button):
+            self.pop_out()
+            return
         if pressed and cursor_hit_actor(self.box.grip, pc) == self.box.grip:
             self._drag = True
         if self._drag:
             if not down:
                 self._drag = None
-                self._save_rows()
+                self._save_layout()
                 return
             z = self._cursor_height()
             if z is not None:
@@ -341,28 +415,35 @@ class Main:
         ue.log(f'marcus_map: transparent window {"on" if on else "off"}')
 
     def tick(self, dt):
-        if self.box is None:
+        if self.box is None and self.popout is None:
             return
         self.t += dt
         if self.transparent is None and self.t > TRANSPARENT_AFTER:
             self.set_transparent(TRANSPARENT)
         if not self.focused and self.t > FOCUS_AFTER and self.marcus.body is not None:
             self.focused = True
+            if self._layout().get('popout'):
+                self.pop_out()              # as it was last time
             self.marcus.chat()
         try:
             self._hold_view()               # the game mode may take the view back
-            self._drag_grip()
+            if self.popout is not None:
+                self._popout_tick()
+            else:
+                self._drag_grip()
             self._frame()
-            self.box.tick(dt, self.marcus.typing)
-            from click_helpers import is_mouse_down
-            from gizmo_edit_mode import GizmoEditMode
-            player = self.uobject.get_player_controller()
-            if (self.box.clicked(player, is_mouse_down(player))
-                    and getattr(GizmoEditMode, 'active', None) is None):
-                self.marcus.chat()
+            if self.box is not None:
+                self.box.tick(dt, self.marcus.typing)
+                from click_helpers import is_mouse_down
+                from gizmo_edit_mode import GizmoEditMode
+                player = self.uobject.get_player_controller()
+                if (self.box.clicked(player, is_mouse_down(player))
+                        and getattr(GizmoEditMode, 'active', None) is None):
+                    self.marcus.chat()
         except Exception as e:
             ue.log_warning(f'marcus_map: {e}')
-            self.box = self.marcus.box = None       # someone destroyed it
+            if self.popout is None:
+                self.box = self.marcus.box = None   # someone destroyed it
 
     def end_play(self, reason):
         global _begin_play_ran
@@ -372,6 +453,9 @@ class Main:
         import unreal_engine_tools
         if self.transparent:
             unreal_engine_tools._wt_call('DisableWindowTransparency')
+        if self.popout is not None:
+            self.popout.close()             # it opens again next time, from layout.json
+            self.popout = None
         self.marcus.box = None
         self.marcus.always_face = False
         if self.marcus.body is not None:

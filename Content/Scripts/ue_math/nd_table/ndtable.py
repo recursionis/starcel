@@ -24,6 +24,7 @@ from collections import defaultdict, deque
 import warnings
 import copy
 import inspect
+import itertools
 
 from .layer_letters import LAYER_CHARS, layer_labels
 
@@ -34,6 +35,68 @@ _REF_RE = re.compile(rf'(?<![\w.])([A-Z]+\d+[{LAYER_CHARS}]*)(?!\w)')
 _CROSS_REF_RE = re.compile(
     r"""("[^"\n]*"|'[^'\n]*')"""
     rf'|(?<![\w.])([A-Za-z_]\w*)\.([A-Z]+\d+[{LAYER_CHARS}]*)(?!\w)')
+
+# B1:B3, A1𝒜:C3𝒞, table2.B1:B3 (no spaces around the colon, like a
+# spreadsheet). String literals are matched first and left alone.
+_RANGE_RE = re.compile(
+    r"""("[^"\n]*"|'[^'\n]*')"""
+    rf'|(?<![\w.])(?:([A-Za-z_]\w*)\.)?'
+    rf'([A-Z]+\d+[{LAYER_CHARS}]*):([A-Z]+\d+[{LAYER_CHARS}]*)(?!\w)')
+
+_LAYER_SUFFIX_RE = re.compile(rf'^(.*?)([{LAYER_CHARS}]*)$')
+
+
+class CellRange(list):
+    """Values of a range of cells (B1:B3, A1𝒜:C3𝒞) inside a formula.
+
+    A flat list of the non-empty values, row by row (then layer by layer),
+    so sum(B1:B3), max(A1:C3), len(B1:B3) and np.mean(B1:B3) work like a
+    spreadsheet's SUM/MAX/COUNT/AVERAGE, skipping blank cells.
+
+    ``grid`` keeps the shape: an object array indexed (row, column, layer,
+    ...) like the table, with None for blank cells.
+    """
+
+    def __init__(self, values, grid: np.ndarray, label: str = ''):
+        super().__init__(v for v in values if v is not None)
+        self.grid = grid
+        self.label = label
+
+    @property
+    def shape(self) -> Tuple[int, ...]:
+        return self.grid.shape
+
+    def __repr__(self):
+        return f"CellRange({self.label}: {list.__repr__(self)})"
+
+
+class CellText(str):
+    """Text read from a cell inside a formula.
+
+    Python repeats text multiplied by a number ('Qty' * 5 is
+    'QtyQtyQtyQtyQty'); a spreadsheet gives an error instead, and so does
+    this. Everything else behaves like plain text.
+    """
+
+    def __mul__(self, other):
+        if isinstance(other, (int, np.integer)):
+            raise TypeError(
+                f"can't multiply text {str(self)!r} by a number")
+        return str.__mul__(self, other)
+
+    __rmul__ = __mul__
+
+
+def _formula_value(value):
+    """A cell's value as a formula sees it: text becomes CellText."""
+    if type(value) is str:
+        return CellText(value)
+    return value
+
+
+def _plain_value(value):
+    """A formula's result with CellText turned back into plain text."""
+    return str(value) if isinstance(value, CellText) else value
 
 
 # CELL REFERENCE PROXY (for variable syntax)
@@ -627,7 +690,8 @@ class Table:
     _global_tables = {}
     _default_table = None  # The default table for bare references
     _reader = None  # Index of the function cell being run
-    
+    _evaluating = frozenset()  # Formula cells being evaluated (cycle guard)
+
     def __init__(self,
                  shape: Union[Tuple, List] = None,
                  axes: List[Axis] = None,
@@ -1194,6 +1258,57 @@ class Table:
             refs[unicodedata.normalize('NFKC', ref)] = idx
         return refs
 
+    def range_indices(self, start: str, end: str):
+        """(indices, positions in the range, shape) of the cells from *start*
+        to *end* ('B1', 'C3𝒞'), either corner first. Cells run row by row,
+        then layer by layer.
+
+        When only one corner names a layer, the other is on the same layer
+        (B1:B3𝒟 is B1𝒟:B3𝒟); with neither, the range is on the first layer.
+        """
+        start_cell, start_layer = _LAYER_SUFFIX_RE.match(start).groups()
+        end_cell, end_layer = _LAYER_SUFFIX_RE.match(end).groups()
+        if bool(start_layer) != bool(end_layer):
+            start_layer = end_layer = start_layer or end_layer
+        first = self._parse_cell_reference(start_cell + start_layer)
+        last = self._parse_cell_reference(end_cell + end_layer)
+
+        spans = []
+        for axis, a, b in zip(self.axes, first, last):
+            lo, hi = sorted((axis.indices.index(a), axis.indices.index(b)))
+            spans.append(axis.indices[lo:hi + 1])
+        # Reading order: extra axes, then layers (axis 2), then rows, then
+        # columns, so each layer reads like its own sheet
+        n = len(spans)
+        order = list(range(3, n)) + ([2] if n >= 3 else []) + [0, 1][:n]
+        positions = []
+        for combo in itertools.product(*(range(len(spans[i])) for i in order)):
+            pos = [0] * n
+            for axis_i, p in zip(order, combo):
+                pos[axis_i] = p
+            positions.append(tuple(pos))
+        indices = [tuple(spans[i][p] for i, p in enumerate(pos))
+                   for pos in positions]
+        return indices, positions, tuple(len(s) for s in spans)
+
+    def range_value(self, start: str, end: str) -> CellRange:
+        """CellRange of the cells from *start* to *end* (B1:B3 in a formula)"""
+        indices, positions, shape = self.range_indices(start, end)
+        grid = np.empty(shape, dtype=object)
+        values = []
+        for idx, pos in zip(indices, positions):
+            grid[pos] = value = self[idx]
+            values.append(value)
+        return CellRange(values, grid, f"{start}:{end}")
+
+    def _ranges_in(self, formula: str):
+        """(table, start, end) of each range in *formula* (table is None
+        for this table, or the name of another)."""
+        for match in _RANGE_RE.finditer(formula):
+            literal, table_name, start, end = match.groups()
+            if not literal:
+                yield table_name, start, end
+
     @staticmethod
     def _snapshot_cell(cell):
         """Copy of a cell for undo. Run results can be anything, including
@@ -1234,7 +1349,21 @@ class Table:
     def _parse_formula_dependencies(self, formula: str) -> Set[str]:
         """Parse formula dependencies including cross-table (=table2.A1)"""
         deps = set()
-        
+
+        # Every cell of a range (B1:B3, table2.A1:C3)
+        for table_name, start, end in self._ranges_in(formula):
+            table = self if table_name is None else \
+                self._global_tables.get(table_name)
+            if table is None:
+                continue
+            try:
+                indices = table.range_indices(start, end)[0]
+            except ValueError:
+                continue    # the formula shows the error when run
+            for idx in indices:
+                deps.add(self._cell_id(idx) if table is self else
+                         f"{table_name}.{table.position_label(idx)}")
+
         # Cross-table references (table2.A1)
         for match in _CROSS_REF_RE.finditer(formula):
             literal, table_name, cell_ref = match.groups()
@@ -1268,6 +1397,13 @@ class Table:
         if self.aggressive_debug:
             print(f"[FORMULA EVAL] {self._cell_id(idx)}: {formula}")
             
+        # A cell that (indirectly) uses itself would recurse until the
+        # stack overflows, which in Unreal kills the editor outright
+        if idx in self._evaluating:
+            raise ValueError(
+                f"Circular reference: {self.position_label(idx)} uses itself")
+        outer = self._evaluating
+        self._evaluating = outer | {idx}
         try:
             if cell.func:
                 result = self._call_tracked(idx, cell.func)
@@ -1277,6 +1413,8 @@ class Table:
             if self.aggressive_debug:
                 print(f"  └─ ERROR: {e}")
             raise
+        finally:
+            self._evaluating = outer
 
         if not self.always_reevaluate:
             cell._cached_value = result
@@ -1291,6 +1429,24 @@ class Table:
         """Run formula text: an expression, or python(<function source>)"""
         context = self._get_formula_context()
 
+        # Ranges (B1:B3, table2.A1:C3𝒞) become variables holding a CellRange.
+        # Done first, so their corners aren't read as single cells.
+        def bind_range(match):
+            literal, table_name, start, end = match.groups()
+            if literal:
+                return literal
+            if table_name is None:
+                table = self
+            elif table_name in self._global_tables:
+                table = self._global_tables[table_name]
+            else:
+                return match.group(0)
+            var = f"__range_{len(context)}"
+            context[var] = table.range_value(start, end)
+            return var
+
+        formula = _RANGE_RE.sub(bind_range, formula)
+
         # Cross-table references become variables holding the other value
         def bind_cross_ref(match):
             literal, table_name, cell_ref = match.groups()
@@ -1301,19 +1457,19 @@ class Table:
             except Exception:
                 return match.group(0)
             var = f"__cross_{len(context)}"
-            context[var] = value
+            context[var] = _formula_value(value)
             return var
 
         eval_formula = _CROSS_REF_RE.sub(bind_cross_ref, formula)
 
         # Cell references are variables named after the cell
         for name, ref_idx in self.refs_in(eval_formula).items():
-            context[name] = self[ref_idx]
+            context[name] = _formula_value(self[ref_idx])
 
         if eval_formula.startswith('python(') and eval_formula.endswith(')'):
             func = self._function_from_source(eval_formula[7:-1], context)
-            return self._call_tracked(idx, func)
-        return eval(eval_formula, context)
+            return _plain_value(self._call_tracked(idx, func))
+        return _plain_value(eval(eval_formula, context))
 
     @staticmethod
     def _function_from_source(source: str, context: Dict) -> Callable:

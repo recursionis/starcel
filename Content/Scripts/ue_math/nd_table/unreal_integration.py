@@ -503,7 +503,8 @@ class UnrealTableRenderer:
     def run_cell(self, actor):
         """Run the code of a cell and store the result in its data.
 
-        Code starting with '=' is a table formula. Anything else is Python,
+        Code starting with '=' is a table formula, shown as its result.
+        Anything else is Python,
         run by the Text3D executor with cell references (A1, B3𝒟) available
         as variables. Text that isn't code ('Hello') is its own result.
         Returns the CellData, or None if the actor isn't one of our cells.
@@ -518,6 +519,7 @@ class UnrealTableRenderer:
         try:
             if code.startswith('='):
                 table[index] = code
+                self._showing_code.discard(index)   # shows its result
             elif code.strip():
                 table[index] = self._execute(code, data, actor)
             else:
@@ -534,6 +536,53 @@ class UnrealTableRenderer:
             ue.log(f"{data.position} = {data.result!r}")
         self.refresh_results()
         return data
+
+    # Formula cells show their result, and their code while edited
+
+    def shows_formula_result(self, actor) -> bool:
+        """Is *actor* a formula cell showing its result?"""
+        data = getattr(actor, 'cell_data', None)
+        if data is None or data.index in self._showing_code:
+            return False
+        if not data.code.startswith('='):
+            return False
+        try:
+            _, text = self._cell_text(actor)
+        except Exception:
+            return False
+        return text == self._shown_text.get(data.index) and text != data.code
+
+    def show_code(self, actor) -> bool:
+        """Show a formula cell's formula instead of its result."""
+        if not self.shows_formula_result(actor):
+            return False
+        component, _ = self._cell_text(actor)
+        code = actor.cell_data.code
+        component.Text = code
+        self._shown_text[actor.cell_data.index] = code
+        return True
+
+    def show_result(self, actor):
+        """Back to the result when a formula cell is left unchanged (edited
+        code stays until it is run)."""
+        data = getattr(actor, 'cell_data', None)
+        if data is None or data.index not in self._shown_text:
+            return
+        self.sync_cell_code(actor)
+        if data.index in self._showing_code:
+            return
+        component, text = self._cell_text(actor)
+        new_text = self._display_text(self._last_table, data.index)
+        if new_text is not None and new_text != text:
+            component.Text = new_text
+            self._shown_text[data.index] = new_text
+
+    def text_cell(self, ref):
+        """PyActorTextCell of a rendered cell, by reference ('B3𝒟') or
+        index; None if it isn't shown."""
+        index = self._last_table.cell_data(ref).index
+        actor = self._actor_by_index.get(index)
+        return getattr(actor, 'text3d_executor', None)
 
     @staticmethod
     def _execute(code, data, actor) -> CodeResult:
@@ -578,6 +627,13 @@ class UnrealTableRenderer:
             self.open_cell(index)
         if filled:
             self.recompute_layout()
+
+        # Formulas typed outside the table ('=B3' next to it)
+        try:
+            from actors.pyactor_text_cell import refresh_loose_formulas
+            refresh_loose_formulas(self)
+        except Exception as e:
+            ue.log_warning(f"Loose formulas not refreshed: {e}")
 
     @staticmethod
     def _display_text(table, index):
@@ -652,7 +708,7 @@ class UnrealTableRenderer:
             from actors.pyactor_text3d import PyActorText3D
             from ue_spawn import spawn_text3d_pyactor
             host = spawn_text3d_pyactor(
-                'actors.pyactor_text3d_executor', 'PyActorTableCell',
+                'actors.pyactor_text_cell', 'PyActorTextCell',
                 text=text, location=location, name='TableCell')
             actor = getattr(host, 'text3d_actor', None)
             if actor is None:
@@ -681,6 +737,9 @@ class UnrealTableRenderer:
             actor.cell_data = source.cell_data(index)
             self._actor_by_index[index] = actor
             self._shown_text[index] = text
+            cell = getattr(actor, 'text3d_executor', None)
+            if hasattr(cell, 'bind'):
+                cell.bind(self, index, actor)
         except Exception as e:
             ue.log_warning(f"Could not attach data to cell {index}: {e}")
 

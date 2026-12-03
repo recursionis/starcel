@@ -199,3 +199,19 @@ Tables from `spawn_table` / `spawn_table_actor` are editable: click a cell,
 type, and press Ctrl+Enter to run it. `=` starts a formula; anything else runs
 as Python in the Text3D executor, with cells available by name (`A1 + B3𝒟`).
 Pass `editable=False` to turn this off.
+
+A formula cell shows its result; click it to see and edit the formula, and
+Ctrl+Enter commits it. Each cell is a `PyActorTextCell`
+(`actors/pyactor_text_cell.py`) that knows its table, index and position, and
+what it held before and after its last calculation:
+
+```python
+cell = renderer.text_cell('B3𝒟')     # or cell_actor.text3d_executor
+cell.table, cell.index, cell.position  # owner Table, (2, 1, 3), 'B3𝒟'
+cell.code, cell.result, cell.error     # live
+cell.before, cell.after                # CellState of the last run
+```
+
+Formulas work outside a table too: walk up to one, spawn a text (the
+executor key), type `=B3` and press Ctrl+Enter. It reads the nearest table
+within 15 m (`REACH`), shows the value and follows the table when it changes.

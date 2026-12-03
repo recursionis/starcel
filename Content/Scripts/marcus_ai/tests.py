@@ -632,6 +632,51 @@ class Boxes(unittest.TestCase):
         self.assertEqual(log.lines(), ['You: Hello', 'Marcus: Hi, Robert.'])
 
 
+class Popouts(unittest.TestCase):
+
+    def test_like_a_box(self):
+        from marcus_ai import popout
+        log = chatbox.Log()
+        log.add('You', 'Hi')
+        box = popout.Popout(log, start=False)
+        m = chat.Marcus(FakeBrain)
+        m.box = box
+        self.assertFalse(m.typing)
+        box.add('Marcus', 'Hello.', go_on=True)
+        box.status('(thinking)')
+        shown = None
+        while not box._todo.empty():
+            shown = box._todo.get()
+        self.assertEqual(shown, ('show', [('You', 'Hi'), ('Marcus', 'Hello.')], '(thinking)'))
+        box._sent.put('one')
+        box._sent.put('two')
+        self.assertEqual(box.sent(), ['one', 'two'])
+        self.assertEqual(box.sent(), [])
+        box.close()
+        self.assertTrue(box.closed)
+
+    def test_place(self):
+        from marcus_ai.popout import place_beside
+        screen = (1920, 1080)
+        self.assertEqual(place_beside((100, 0, 820, 1280), (420, 640), screen), (820, 320))
+        self.assertEqual(place_beside((1400, 100, 1900, 700), (420, 640), screen), (980, 80))
+        self.assertEqual(place_beside(None, (420, 640), screen), (750, 220))
+        x, _ = place_beside((0, 0, 1800, 1080), (420, 640), screen)
+        self.assertEqual(x, 1380)
+
+    def test_not_in_game(self):
+        from marcus_ai import popout
+        import ctypes
+        front = ctypes.WinDLL('user32').GetForegroundWindow() if os.name == 'nt' else None
+        if not front:
+            self.skipTest('no foreground window')
+        popout.windows.add(front)
+        try:
+            self.assertFalse(chat.in_game())
+        finally:
+            popout.windows.discard(front)
+
+
 class Guard(unittest.TestCase):
 
     def test_leaving_the_game(self):
@@ -697,6 +742,10 @@ class Framing(unittest.TestCase):
         self.assertAlmostEqual(a[2] - b[2], 200.0 / main.HEAD)
         # and the box top stays at the top
         self.assertAlmostEqual(a[1][2] + 100.0, b[1][2] + 300.0)
+        # No box at all (popped out): he has the whole height, the camera stays
+        c = main.framing((0, 0, 0), 350.0, 0.0, (720, 1280), gap=0.0)
+        self.assertEqual(c[0], a[0])
+        self.assertAlmostEqual(c[2] - a[2], (100.0 + main.GAP) / main.HEAD)
 
     def test_rows(self):
         main = load_map()
