@@ -12,11 +12,13 @@ Tk runs on a thread of its own and is only touched there; Unreal's thread
 hands it what to show through a queue. MarcusMap's popout button opens it and
 closing it brings the chat box back.
 
-It wears the Starcel logo (Images/branding, tinted green; it needs Pillow,
-and without it there is just his name). Your words are in bubbles on the right, his
-in a serif without one, a rounded card to type into (Enter sends, Shift+Enter
-is a new line), Yes and No buttons when he asks to be allowed something.
-Double-click a message to copy it.
+It wears the Starcel logo, from the PNGs in marcus_ai/logo (they ship with
+the scripts and need no Pillow; `python -m marcus_ai.popout` makes them again
+from Images/branding/logonobackground.png, which does). Your words are in
+bubbles on the right, his in a serif without one, a rounded card to type into
+(Enter sends, Shift+Enter is a new line), Yes and No buttons when he asks to
+be allowed something. Drag over words to select them (double-click: a word,
+triple-click: the message), Ctrl+C or a right click copies.
 """
 
 import os
@@ -44,13 +46,17 @@ ACCENT = '#3F8F5F'              # green: the send button, the spinner
 ACCENT_OFF = '#C6DFCD'          # the send button with nothing to send
 ERROR = '#B5402F'
 HOVER = '#EFEDE6'
+SELECT = '#CFE6D6'              # selected words
 THUMB, THUMB_ON = '#D9D6CC', '#BDB9AD'
 SANS = ('Segoe UI', 'Helvetica Neue', 'Helvetica', 'Arial')
 SERIF = ('Georgia', 'Cambria', 'Times New Roman')
-LOGO = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..',
-                    'Images', 'branding', 'logonobackground.png')   # white, see-through
+HERE = os.path.dirname(os.path.abspath(__file__))
+LOGO = os.path.join(HERE, '..', '..', '..', 'Images', 'branding',
+                    'logonobackground.png')     # white, see-through; not in packaged builds
+LOGO_DIR = os.path.join(HERE, 'logo')           # what make_logo_files() makes from it
+LOGO_SIZES = {'head': 26, 'big': 84, 'spin': 20}   # pixels at 96 dpi
 SPIN = 16                       # turns of the logo while he works
-DOTS = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'               # the spinner without Pillow
+DOTS = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏'               # the spinner without the logo
 _logo = None                    # the logo, cropped and square (a PIL image)
 
 # Windows of this process that are not the game, for chat.in_game()
@@ -138,6 +144,23 @@ def logo(size, colour=ACCENT, angle=0.0):
     return im.resize((size, size), Image.LANCZOS)
 
 
+def logo_file(name, scale=1):
+    return os.path.join(LOGO_DIR, f'{name}@{scale}x.png' if scale else f'{name}.png')
+
+
+def make_logo_files():
+    """The green logo PNGs that the window loads, at 1x and 2x (needs Pillow)."""
+    os.makedirs(LOGO_DIR, exist_ok=True)
+    for scale in (1, 2):
+        for name in ('head', 'big'):
+            logo(LOGO_SIZES[name] * scale).save(logo_file(name, scale))
+        for i in range(SPIN):
+            logo(LOGO_SIZES['spin'] * scale, angle=-360.0 * i / SPIN).save(
+                logo_file(f'spin{i:02d}', scale))
+    for n in (16, 32, 48):
+        logo(n).save(logo_file(f'icon{n}', 0))
+
+
 def rounded(canvas, x1, y1, x2, y2, r, **kw):
     """A rectangle with corners of radius *r* on a Tk canvas."""
     r = max(0, min(r, (x2 - x1) / 2, (y2 - y1) / 2))
@@ -150,7 +173,7 @@ class Popout:
     """What chat.py and MarcusMap need of a ChatBox, in a Tk window."""
 
     prompt = None               # no line in the world to type into
-    _TK = ('root', 'entry', 'view', 'inp', 'bar', 'placeholder', 'pin', 'images')
+    _TK = ('root', 'entry', 'view', 'inp', 'bar', 'placeholder', 'pin', 'images', 'menu')
 
     def __init__(self, log=None, near=None, start=True):
         self.log = log or Log()
@@ -161,6 +184,7 @@ class Popout:
         self._sent = queue.Queue()      # from Tk: typed text
         self._ready = threading.Event()
         self.error = None
+        self.warning = None             # for Unreal's log: something is missing
         self._thread = None
         self._show()
         if start:
@@ -255,7 +279,8 @@ class Popout:
         root.configure(bg=BG)
         self.images = self._images()
         if self.images:
-            root.iconphoto(True, self.images['icon32'], self.images['icon16'])
+            root.iconphoto(True, self.images['icon48'], self.images['icon32'],
+                           self.images['icon16'])
         root.minsize(p(300), p(320))
         size = (p(SIZE[0]), p(SIZE[1]))
         rect = window_rect(self._near) if self._near else None
@@ -280,12 +305,13 @@ class Popout:
         self.inp.pack(side='bottom', fill='x')
         self.entry = tk.Text(self.inp, height=1, wrap='word', font=self.f_user, relief='flat',
                              bd=0, bg=CARD, fg=FG, insertbackground=FG, highlightthickness=0,
-                             padx=0, pady=0, undo=True, selectbackground=BUBBLE,
-                             selectforeground=FG)
+                             padx=0, pady=0, undo=True, selectbackground=SELECT,
+                             selectforeground=FG, insertwidth=p(2), insertofftime=500,
+                             insertontime=600)
         self._entry_at = self.inp.create_window(0, 0, window=self.entry, anchor='nw')
         self.placeholder = tk.Label(self.entry, text='Reply to Marcus…', fg=DIM, bg=CARD,
                                     font=self.f_user, bd=0, padx=0, pady=0, cursor='xterm')
-        self.placeholder.place(x=0, y=0)
+        self.placeholder.place(x=p(4), y=0)     # right of the caret, which shows
         self.placeholder.bind('<Button-1>', lambda e: self.entry.focus_set())
         self.inp.bind('<Configure>', lambda e: self._draw_input())
         self.inp.tag_bind('card', '<Button-1>', lambda e: self.entry.focus_set())
@@ -312,12 +338,28 @@ class Popout:
         body = tk.Frame(root, bg=BG)
         body.pack(side='top', fill='both', expand=True)
         self.bar = ttk.Scrollbar(body, orient='vertical', style='Marcus.Vertical.TScrollbar')
-        self.view = tk.Canvas(body, bg=BG, highlightthickness=0, yscrollincrement=p(18))
+        self.view = tk.Canvas(body, bg=BG, highlightthickness=0, yscrollincrement=p(18),
+                              selectbackground=SELECT, selectforeground=FG,
+                              selectborderwidth=0)
         self.view.pack(side='left', fill='both', expand=True)
         self.bar.configure(command=self.view.yview)
         self.view.configure(yscrollcommand=self._scrolled)
         self.view.bind('<Configure>', lambda e: self._render(*self._shown))
         root.bind_all('<MouseWheel>', self._wheel)
+        self._anchor = None                     # (text's tag, index) where a drag began
+        v = self.view
+        v.bind('<ButtonPress-1>', self._press)
+        v.bind('<B1-Motion>', self._drag)
+        v.bind('<Double-Button-1>', self._select_word)
+        v.bind('<Triple-Button-1>', self._select_message)
+        v.bind('<Control-c>', lambda e: self._copy_selection())
+        v.bind('<Control-C>', lambda e: self._copy_selection())
+        v.bind('<Control-Insert>', lambda e: self._copy_selection())
+        v.bind('<Button-3>', self._context)
+        v.tag_bind('txt', '<Enter>', lambda e: v.configure(cursor='xterm'))
+        v.tag_bind('txt', '<Leave>', lambda e: v.configure(cursor=''))
+        self.menu = tk.Menu(root, tearoff=0, bg=CARD, fg=FG, activebackground=SELECT,
+                            activeforeground=FG, bd=1, relief='solid', font=self.f_small)
 
         self._shown = ([], '')
         self._count = 0
@@ -337,20 +379,21 @@ class Popout:
         root.after(POLL, self._poll)
 
     def _images(self):
-        """The logo in the sizes the window needs, as Tk images; {} without
-        Pillow or the file. 'spin' is the logo turning, a frame a turn."""
+        """The logo in the sizes the window needs, as Tk images from LOGO_DIR;
+        {} when they are missing. 'spin' is the logo turning, a frame a turn."""
+        import tkinter as tk
+        scale = 2 if self._k >= 1.5 else 1
+
+        def load(name, scale=scale):
+            return tk.PhotoImage(master=self.root, file=logo_file(name, scale))
+
         try:
-            from PIL import ImageTk
-            p = self.p
-
-            def tk_image(size, angle=0.0):
-                return ImageTk.PhotoImage(logo(size, angle=angle), master=self.root)
-
-            return {'head': tk_image(p(26)), 'big': tk_image(p(84)),
-                    'icon32': tk_image(32), 'icon16': tk_image(16),
-                    'spin': [tk_image(p(20), -360.0 * i / SPIN) for i in range(SPIN)]}
-        except (ImportError, OSError, ValueError) as e:
-            print(f'marcus popout: no logo ({type(e).__name__}: {e})')
+            return {'head': load('head'), 'big': load('big'),
+                    'icon16': load('icon16', 0), 'icon32': load('icon32', 0),
+                    'icon48': load('icon48', 0),
+                    'spin': [load(f'spin{i:02d}') for i in range(SPIN)]}
+        except (tk.TclError, OSError) as e:
+            self.warning = f'no logo in {LOGO_DIR} ({e})'
             return {}
 
     def _caption(self):
@@ -389,7 +432,7 @@ class Popout:
         if self.entry.get('1.0', 'end-1c'):
             self.placeholder.place_forget()
         else:
-            self.placeholder.place(x=0, y=0)
+            self.placeholder.place(x=self.p(4), y=0)
         self.root.after_idle(self._draw_input)
 
     def _draw_input(self):
@@ -439,6 +482,103 @@ class Popout:
     def _copy(self, words):
         self.root.clipboard_clear()
         self.root.clipboard_append(words)
+
+    # SELECTING WORDS IN THE CONVERSATION (one message at a time: a canvas
+    # selects within one text)
+
+    def _at(self, event):
+        """(canvas x, canvas y, the text under *event* or None)."""
+        c = self.view
+        x, y = c.canvasx(event.x), c.canvasy(event.y)
+        for item in reversed(c.find_overlapping(x - 1, y - 1, x + 1, y + 1)):
+            if 'txt' in c.gettags(item):
+                return x, y, item
+        return x, y, None
+
+    def _key(self, item):
+        """The tag that finds this text again after the next _render."""
+        return next((t for t in self.view.gettags(item) if t.startswith('t:')), None)
+
+    def _find(self, key):
+        found = self.view.find_withtag(key) if key else ()
+        return found[0] if found else None
+
+    def _press(self, event):
+        c = self.view
+        c.focus_set()
+        c.select_clear()
+        x, y, item = self._at(event)
+        self._anchor = (self._key(item), c.index(item, f'@{x},{y}')) if item else None
+
+    def _drag(self, event):
+        c = self.view
+        if self._anchor is None:
+            return
+        item = self._find(self._anchor[0])
+        if item is None:
+            return
+        if event.y < 0:
+            c.yview_scroll(-1, 'units')
+        elif event.y > c.winfo_height():
+            c.yview_scroll(1, 'units')
+        x, y = c.canvasx(event.x), c.canvasy(event.y)
+        c.select_from(item, self._anchor[1])
+        c.select_to(item, f'@{x},{y}')
+
+    def _select_word(self, event):
+        import re
+        x, y, item = self._at(event)
+        if item is None:
+            return
+        c = self.view
+        text, i = c.itemcget(item, 'text'), c.index(item, f'@{x},{y}')
+        for m in re.finditer(r'\w+|\S', text):
+            if m.start() <= i < m.end():
+                c.select_from(item, m.start())
+                c.select_to(item, m.end() - 1)
+                break
+        self._anchor = None
+
+    def _select_message(self, event):
+        x, y, item = self._at(event)
+        if item is not None:
+            self.view.select_from(item, 0)
+            self.view.select_to(item, 'end')
+        self._anchor = None
+
+    def _selection(self):
+        """(text's key, first, last) of what is selected, or None."""
+        c = self.view
+        item = c.select_item()
+        if not item:
+            return None
+        item = item[0] if isinstance(item, tuple) else item
+        try:
+            return self._key(item), c.index(item, 'sel.first'), c.index(item, 'sel.last')
+        except Exception:
+            return None
+
+    def _copy_selection(self, item=None):
+        sel = self._selection()
+        if sel is not None:
+            text = self.view.itemcget(self._find(sel[0]), 'text')
+            self._copy(text[sel[1]:sel[2] + 1])
+        elif item is not None:
+            self._copy(self.view.itemcget(item, 'text'))
+        return 'break'
+
+    def _context(self, event):
+        """Right click: copy what is selected, or the message under the mouse."""
+        _, _, item = self._at(event)
+        m = self.menu
+        m.delete(0, 'end')
+        if self._selection() is not None:
+            m.add_command(label='Copy', command=self._copy_selection)
+        if item is not None:
+            m.add_command(label='Copy message',
+                          command=lambda: self._copy(self.view.itemcget(item, 'text')))
+        if m.index('end') is not None:
+            m.tk_popup(event.x_root, event.y_root)
 
     def _on_close(self):
         self.closed = True
@@ -492,6 +632,7 @@ class Popout:
             return
         follow = c.yview()[1] >= 0.999 or len(entries) != self._count
         self._count = len(entries)
+        selected = self._selection()
         c.delete('all')
         self._spin = None
         side, y = p(22), p(20)
@@ -509,7 +650,8 @@ class Popout:
             if who == 'You':
                 px, py = p(14), p(9)
                 t = c.create_text(0, 0, text=words, font=self.f_user, fill=FG, anchor='nw',
-                                  width=int(across * 0.8) - 2 * px, tags=tag)
+                                  width=int(across * 0.8) - 2 * px,
+                                  tags=(tag, 'txt', f't:{i}'))
                 x1, y1, x2, y2 = c.bbox(t)
                 bw, bh = (x2 - x1) + 2 * px, (y2 - y1) + 2 * py
                 c.coords(t, width - side - bw + px, y + py)
@@ -519,9 +661,8 @@ class Popout:
                 y += bh + p(20)
             else:
                 t = c.create_text(side, y, text=words, font=self.f_marcus, fill=FG,
-                                  anchor='nw', width=across, tags=tag)
+                                  anchor='nw', width=across, tags=(tag, 'txt', f't:{i}'))
                 y = c.bbox(t)[3] + p(22)
-            c.tag_bind(tag, '<Double-Button-1>', lambda e, w=words: self._copy(w))
 
         if status and status.rstrip().endswith(ASK):
             y = self._question(status.rstrip()[:-len(ASK)].rstrip(), side, y, across)
@@ -535,13 +676,19 @@ class Popout:
                     self._spin = c.create_text(side, y, text=DOTS[0], fill=ACCENT,
                                                anchor='nw', font=(self.f_mark[0], 13))
                 t = c.create_text(side + p(24), y + p(2), text=label, fill=DIM, anchor='nw',
-                                  font=self.f_status, width=across - p(24))
+                                  font=self.f_status, width=across - p(24),
+                                  tags=('txt', 't:status'))
             else:
                 t = c.create_text(side, y, text=label, fill=ERROR, anchor='nw',
-                                  font=self.f_small, width=across)
+                                  font=self.f_small, width=across, tags=('txt', 't:status'))
             y = c.bbox(t)[3] + p(16)
 
         c.configure(scrollregion=(0, 0, width, y))
+        if selected is not None:                # what was selected stays selected
+            item = self._find(selected[0])
+            if item is not None and selected[2] < len(c.itemcget(item, 'text')):
+                c.select_from(item, selected[1])
+                c.select_to(item, selected[2])
         if follow:
             c.yview_moveto(1.0)
 
@@ -550,7 +697,7 @@ class Popout:
         c, p = self.view, self.p
         pad = p(16)
         t = c.create_text(side + pad, y + pad, text=text, font=self.f_user, fill=FG,
-                          anchor='nw', width=across - 2 * pad)
+                          anchor='nw', width=across - 2 * pad, tags=('txt', 't:ask'))
         top = c.bbox(t)[3] + p(14)
         x = side + pad
         for word, fill, ink, outline in (('Yes', ACCENT, 'white', ''), ('No', CARD, FG, RULE)):
@@ -571,3 +718,8 @@ class Popout:
         card = rounded(c, side, y, side + across, bottom, p(16), fill=CARD, outline=RULE)
         c.tag_lower(card)
         return bottom + p(18)
+
+
+if __name__ == '__main__':
+    make_logo_files()
+    print(f'made the logo in {LOGO_DIR}')

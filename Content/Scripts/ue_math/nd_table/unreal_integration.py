@@ -30,8 +30,8 @@ class UnrealAxisPresets:
     def get_orientation_vector(preset: str, axis_index: int) -> FVector:
         presets = {
             'wall_table': [
-                FVector(0, 1, 0),    # Axis 0 (rows): RIGHT (Y direction)
-                FVector(0, 0, -1),   # Axis 1 (columns): DOWN (-Z direction)
+                FVector(0, 0, -1),   # Axis 0 (rows, numbered): DOWN (-Z direction)
+                FVector(0, 1, 0),    # Axis 1 (columns, lettered): RIGHT (Y direction)
                 FVector(1, 0, 0),    # Axis 2 (layers): FORWARD (X direction)
                 FVector(0, 0, -1),   # 4D+: spread downward
             ],
@@ -62,6 +62,11 @@ class UnrealTableRenderer:
     EMPTY_DEPTH = 5.0       # in tables without layers
     MAX_EMPTY = 2000        # tables with more empty cells show none
 
+    # All gridlines of a table are instances of one InstancedStaticMeshComponent
+    # (one actor, one draw call). The material needs "Used with Instanced
+    # Static Meshes" ticked, or packaged builds draw the default material.
+    GRIDLINE_MATERIAL = '/Game/Materials/M_BlackUnlit.M_BlackUnlit'
+
     LABEL_OFFSET = 100.0    # top of a 4D+ block's label above the block (80 high)
     
     def __init__(self,
@@ -81,8 +86,12 @@ class UnrealTableRenderer:
                  enable_resize: bool = True,
                  auto_size: bool = True,
                  gridline_thickness: float = 0.04,
-                 editable: bool = True):
+                 editable: bool = True,
+                 cube_cells: bool = False):
         self.world = world
+        # cube_cells: every row, column (and layer, 3D+) gets the size of the
+        # biggest one, so all cells are congruent squares / cubes
+        self.cube_cells = cube_cells
         self.base_cell_spacing = cell_spacing
         self.min_layer_size = min_layer_size
         self.padding_x_pos = padding_x_pos
@@ -103,9 +112,15 @@ class UnrealTableRenderer:
         self.editable = editable
 
         self.cell_actors = {}
+        # The actor holding the gridline instances ([] or [actor]); instance i
+        # draws gridline_segments[i]. gridline_metadata: {i: meta} of the
+        # resizable ones. Instances are placed relative to where the actor
+        # was when they were drawn (_gridline_drawn_at).
         self.gridline_actors = []
         self.gridline_metadata = {}
-        self.gridline_segments = []     # one per gridline actor
+        self.gridline_segments = []
+        self._gridline_ism = None
+        self._gridline_drawn_at = None
 
         # Executor host of each cell and label actor
         self._executors = {}
@@ -114,6 +129,23 @@ class UnrealTableRenderer:
         self._label_width = 0.0
         # (actor, where the layout put it), see _refresh_world_location
         self._anchor = None
+        # Which way a 4D+ table's blocks go along its grid's 1st, 2nd and 3rd
+        # direction (None: the default), and the spheres that turn them
+        self.spread_directions = [None, None, None]
+        self.spread_handles = None
+        # Where each block starts, from _last_world_location (key: the
+        # indices past the third; () for tables up to 3D)
+        self.block_offsets = {}
+        # Excel-style cell selection (sheet_selection.Sheet), made on the
+        # first click; how often each cell was run (see run_cell)
+        self.sheet_selection = None
+        self.run_counts = {}
+        # Per cell index: number format (cell_selection.number_format) and
+        # Text3D style flags of the whole cell (bold 1, italic 2, underline
+        # 4); saved with the table. show_formulas: Ctrl+~
+        self.cell_formats = {}
+        self.cell_styles = {}
+        self.show_formulas = False
 
         # Per cell index: actor, the text last written by us, and which cells
         # show code the user typed (those are never overwritten by results).
@@ -178,6 +210,8 @@ class UnrealTableRenderer:
             ue.log(f"[RENDER] {table.ndim}D table at {world_location}")
 
         if table is not self._last_table:
+            self.cell_formats = {}
+            self.cell_styles = {}
             self._apply_view(table.view)
             self._actor_by_index = {}
             self._shown_text = {}
@@ -251,6 +285,9 @@ class UnrealTableRenderer:
         if table.ndim > 3:
             segments = self._layout_blocks(table, location)
         else:
+            self.block_offsets = {(): (0.0, 0.0, 0.0)}
+            if self.spread_handles is not None:
+                self.spread_handles.clear()
             origin_cell = self._get_origin_cell(table)
             self._reposition_actors(table, self._table_cells(), location, origin_cell)
             segments = self._compute_gridline_segments(table, location, origin_cell)
@@ -259,6 +296,11 @@ class UnrealTableRenderer:
         self._anchor = None if anchor is None else (anchor, anchor.get_actor_location())
         if self._last_render_gridlines:
             self._show_gridlines(segments)
+        if self.sheet_selection is not None:
+            try:
+                self.sheet_selection.layout_changed()
+            except Exception as e:
+                ue.log_warning(f"Cell selection: {e!r}")
 
     def recompute_layout(self):
         """Re-measure existing cell actors and reposition them in place.
@@ -434,6 +476,23 @@ class UnrealTableRenderer:
             self._last_world_location = location
         self._layout()
 
+    def spread_direction(self, axis: int) -> np.ndarray:
+        """Unit vector along which a 4D+ table's blocks go, for the grid's
+        *axis* (0, 1, 2: across, sideways, downwards by default)."""
+        from .spread_handles import DEFAULT_DIRECTIONS
+        d = self.spread_directions[axis]
+        return DEFAULT_DIRECTIONS[axis].copy() if d is None else np.array(d, float)
+
+    def set_spread_direction(self, axis: int, direction):
+        """Turn the blocks of a 4D+ table (None: back to the default)."""
+        if direction is not None:
+            direction = np.asarray(direction, float)
+            direction = direction / np.linalg.norm(direction)
+        self.spread_directions[axis] = direction
+        if self._last_table is not None and self._last_table.ndim > 3:
+            self._refresh_world_location()
+            self._layout()
+
     def _destroy_actors(self, actors):
         for actor in actors:
             if actor is None:
@@ -461,6 +520,10 @@ class UnrealTableRenderer:
         for axis, sizes in enumerate(view.get('sizes', ())):
             for index, size in sizes:
                 self.set_user_size(axis, index, size)
+        for axis, d in enumerate(view.get('spread', ())):
+            self.spread_directions[axis] = None if d is None else np.array(d, float)
+        self.cell_formats = {tuple(i): f for i, f in view.get('formats', ())}
+        self.cell_styles = {tuple(i): int(s) for i, s in view.get('styles', ())}
 
     def save(self, file=None) -> str:
         """Save the table, with what is typed in its cells and how it is
@@ -477,6 +540,12 @@ class UnrealTableRenderer:
                       for sizes in (self.user_cell_width_per_row,
                                     self.user_cell_height_per_column,
                                     self.user_cell_size_per_layer)],
+            'spread': [None if d is None else [float(c) for c in d]
+                       for d in self.spread_directions],
+            'formats': [[[int(i) for i in index], f]
+                        for index, f in self.cell_formats.items()],
+            'styles': [[[int(i) for i in index], int(s)]
+                       for index, s in self.cell_styles.items() if s],
         }
         path = self._last_table.save(file, view=view)
         self._last_table.view = view
@@ -500,7 +569,7 @@ class UnrealTableRenderer:
             self._shown_text[data.index] = text
             self._showing_code.add(data.index)
 
-    def run_cell(self, actor):
+    def run_cell(self, actor, refresh=True):
         """Run the code of a cell and store the result in its data.
 
         Code starting with '=' is a table formula, shown as its result.
@@ -508,6 +577,8 @@ class UnrealTableRenderer:
         run by the Text3D executor with cell references (A1, B3𝒟) available
         as variables. Text that isn't code ('Hello') is its own result.
         Returns the CellData, or None if the actor isn't one of our cells.
+        With *refresh* False nothing is logged or redrawn (for running many
+        cells, then refresh_results once).
         """
         data = getattr(actor, 'cell_data', None)
         if data is None:
@@ -515,11 +586,13 @@ class UnrealTableRenderer:
         self.sync_cell_code(actor)
         code = data.code
         table, index = data.table, data.index
+        self.run_counts[index] = self.run_counts.get(index, 0) + 1
 
         try:
+            if code.startswith('=') or index in self.cell_formats:
+                self._showing_code.discard(index)   # shows its result
             if code.startswith('='):
                 table[index] = code
-                self._showing_code.discard(index)   # shows its result
             elif code.strip():
                 table[index] = self._execute(code, data, actor)
             else:
@@ -530,6 +603,8 @@ class UnrealTableRenderer:
             if cell is not None:
                 cell.error = f"{type(e).__name__}: {e}"
 
+        if not refresh:
+            return data
         if data.error:
             ue.log_warning(f"{data.position}: {data.error}")
         else:
@@ -544,7 +619,7 @@ class UnrealTableRenderer:
         data = getattr(actor, 'cell_data', None)
         if data is None or data.index in self._showing_code:
             return False
-        if not data.code.startswith('='):
+        if not data.code.startswith('=') and data.index not in self.cell_formats:
             return False
         try:
             _, text = self._cell_text(actor)
@@ -560,6 +635,7 @@ class UnrealTableRenderer:
         code = actor.cell_data.code
         component.Text = code
         self._shown_text[actor.cell_data.index] = code
+        self.restyle(actor.cell_data.index)
         return True
 
     def show_result(self, actor):
@@ -576,6 +652,32 @@ class UnrealTableRenderer:
         if new_text is not None and new_text != text:
             component.Text = new_text
             self._shown_text[data.index] = new_text
+            self.restyle(data.index)
+
+    # Whole-cell bold / italic / underline (Text3D character styles)
+
+    STYLE_ALL = 1 | 2 | 4
+
+    def restyle(self, index, force=False):
+        """Give every character of a cell its cell_styles flags (after its
+        text changed: Text3D keeps styles per character). Unstyled cells
+        are left alone unless *force* (their style was just taken off)."""
+        actor = self._actor_by_index.get(index)
+        flags = self.cell_styles.get(index, 0)
+        if actor is None or self.text_mode != '3d' or not (flags or force):
+            return
+        try:
+            component, text = self._cell_text(actor)
+            n = len(text)
+            if not n:
+                return
+            if all(component.GetCharacterStyle(i) == flags for i in range(n)):
+                return      # already so (setting it rebuilds the text)
+            component.SetCharacterStyle(0, n, self.STYLE_ALL, False)
+            if flags:
+                component.SetCharacterStyle(0, n, flags, True)
+        except Exception as e:
+            ue.log_warning(f"Cell style not applied to {index}: {e!r}")
 
     def text_cell(self, ref):
         """PyActorTextCell of a rendered cell, by reference ('B3𝒟') or
@@ -596,6 +698,12 @@ class UnrealTableRenderer:
                     env[name] = data.table[ref]
                 except Exception:
                     pass    # failed cell: the code gets a NameError
+        if 'camera_settings' in code:
+            try:
+                from camera_settings import camera_settings   # the camera table
+                env['camera_settings'] = camera_settings
+            except Exception as e:
+                ue.log_warning(f"camera_settings not available: {e}")
         result, error = execute_code(code, env)
         if error is None:
             return CodeResult(code, result)
@@ -616,6 +724,7 @@ class UnrealTableRenderer:
                 if new_text is not None and new_text != text:
                     component.Text = new_text
                     self._shown_text[index] = new_text
+                    self.restyle(index)
             except Exception as e:
                 if self.aggressive_debug:
                     ue.log_warning(f"Refresh failed for {index}: {e}")
@@ -635,13 +744,27 @@ class UnrealTableRenderer:
         except Exception as e:
             ue.log_warning(f"Loose formulas not refreshed: {e}")
 
-    @staticmethod
-    def _display_text(table, index):
+    def _display_text(self, table, index):
+        """What a cell shows: its result in its number format; its formula
+        while all formulas are shown (Ctrl+~)."""
         try:
             value = table[index]
         except Exception:
             return "#ERROR"
-        return None if value is None else str(value)
+        if value is None:
+            return None
+        if self.show_formulas:
+            try:
+                code = table.get_code(index) or ''
+            except Exception:
+                code = ''
+            if code.startswith('='):
+                return code
+        fmt = self.cell_formats.get(index)
+        if fmt:
+            from .cell_selection import number_format
+            return number_format(value, fmt)
+        return str(value)
 
     def _render_direct(self, table: Table, world_location: FVector,
                       render_gridlines: bool, render_text: bool):
@@ -690,12 +813,18 @@ class UnrealTableRenderer:
             if value is None:
                 continue
             
-            cell_actor = self._spawn_text(cell_bp, component_name, str(value), temp_pos)
+            fmt = self.cell_formats.get(idx + extra)
+            if fmt:
+                from .cell_selection import number_format
+                text = number_format(value, fmt)
+            else:
+                text = str(value)
+            cell_actor = self._spawn_text(cell_bp, component_name, text, temp_pos)
             if cell_actor is None:
                 continue
 
             actors[idx] = cell_actor
-            self._attach_cell_data(cell_actor, source, idx + extra, str(value))
+            self._attach_cell_data(cell_actor, source, idx + extra, text)
 
         if self.aggressive_debug:
             ue.log(f"Spawned {len(actors)} text actors")
@@ -737,6 +866,7 @@ class UnrealTableRenderer:
             actor.cell_data = source.cell_data(index)
             self._actor_by_index[index] = actor
             self._shown_text[index] = text
+            self.restyle(index)
             cell = getattr(actor, 'text3d_executor', None)
             if hasattr(cell, 'bind'):
                 cell.bind(self, index, actor)
@@ -751,56 +881,81 @@ class UnrealTableRenderer:
         max_width_per_row = {}
         max_height_per_column = {}
         max_size_per_layer = {}
-        
+
+        # How far a cell reaches along each table axis: its world-space
+        # bounds (and padding) projected onto that axis's direction. In
+        # wall_table rows go down (text height), columns go right (text
+        # width) and layers go forward (text depth).
+        orient = [UnrealAxisPresets.get_orientation_vector(self.orientation_preset, a)
+                  for a in range(3)]
+
+        def along(axis, x, y, z):
+            o = orient[axis]
+            return abs(o.x) * x + abs(o.y) * y + abs(o.z) * z
+
         for idx, actor in actors.items():
             try:
                 origin, box_extent = actor.GetActorBounds()
-                
-                width = box_extent.y * 2
-                height = box_extent.z * 2
-                layer_size = box_extent.x * 2
-                
+                ex, ey, ez = box_extent.x * 2, box_extent.y * 2, box_extent.z * 2
+
+                width = along(0, ex, ey, ez)        # extent along axis 0 (rows)
+                height = along(1, ex, ey, ez)       # extent along axis 1 (columns)
+                layer_size = along(2, ex, ey, ez)   # extent along axis 2 (layers)
+
                 if self.aggressive_debug:
                     ue.log(f"Cell {idx} bounds: box_extent=({box_extent.x}, {box_extent.y}, {box_extent.z})")
-                    ue.log(f"Cell {idx} calculated: width={width}, height={height}, layer_size={layer_size}")
-                
+                    ue.log(f"Cell {idx} calculated: row={width}, col={height}, layer_size={layer_size}")
+
                 row_idx = idx[0] if len(idx) > 0 else 0
                 if row_idx not in max_width_per_row:
                     max_width_per_row[row_idx] = width
                 else:
                     max_width_per_row[row_idx] = max(max_width_per_row[row_idx], width)
-                
+
                 col_idx = idx[1] if len(idx) > 1 else 0
                 if col_idx not in max_height_per_column:
                     max_height_per_column[col_idx] = height
                 else:
                     max_height_per_column[col_idx] = max(max_height_per_column[col_idx], height)
-                
+
                 layer_idx = idx[2] if len(idx) > 2 else 0
                 if layer_idx not in max_size_per_layer:
                     max_size_per_layer[layer_idx] = layer_size
                 else:
                     max_size_per_layer[layer_idx] = max(max_size_per_layer[layer_idx], layer_size)
-                    
+
             except Exception as e:
                 if self.aggressive_debug:
                     ue.log_warning(f"Error measuring {idx}: {e}")
-        
-        # Apply padding based on orientation
-        # For wall_table: X=layer (forward/back), Y=width (left/right), Z=height (up/down)
-        
+
+        # Padding along each axis, from the world X/Y/Z paddings
+        pads = [along(a, self.padding_x_pos + self.padding_x_neg,
+                      self.padding_y_pos + self.padding_y_neg,
+                      self.padding_z_pos + self.padding_z_neg) for a in range(3)]
+
         for row_idx, width in max_width_per_row.items():
-            # Width goes in Y direction for wall_table
-            self.cell_width_per_row[row_idx] = width + self.padding_y_pos + self.padding_y_neg
-        
+            self.cell_width_per_row[row_idx] = width + pads[0]
+
         for col_idx, height in max_height_per_column.items():
-            # Height goes in Z direction for wall_table
-            self.cell_height_per_column[col_idx] = height + self.padding_z_pos + self.padding_z_neg
-        
+            self.cell_height_per_column[col_idx] = height + pads[1]
+
         for layer_idx, layer_size in max_size_per_layer.items():
-            # Layer size goes in X direction for wall_table
             actual_size = max(self.min_layer_size, layer_size) if self.min_layer_size > 0 else layer_size
-            self.cell_size_per_layer[layer_idx] = actual_size + self.padding_x_pos + self.padding_x_neg
+            self.cell_size_per_layer[layer_idx] = actual_size + pads[2]
+
+        if self.cube_cells:
+            sizes = [self.cell_width_per_row, self.cell_height_per_column]
+            if table.ndim >= 3:
+                sizes.append(self.cell_size_per_layer)
+            side = max((s for d in sizes for s in d.values()),
+                       default=self.base_cell_spacing)
+            for axis, d in enumerate(sizes):
+                # empty rows/columns too, not just the measured ones
+                indices = set(d)
+                if axis < len(table.axes):
+                    indices.update(table.axes[axis].indices)
+                for k in indices:
+                    d[k] = side
 
         self.cell_width_per_row.update(self.user_cell_width_per_row)
         self.cell_height_per_column.update(self.user_cell_height_per_column)
@@ -875,24 +1030,42 @@ class UnrealTableRenderer:
     def _clear_gridlines(self):
         self._destroy_actors(self.gridline_actors)
         self.gridline_actors = []
+        self._gridline_ism = None
+        self._gridline_drawn_at = None
         self.gridline_metadata = {}
         self.gridline_segments = []
         if self.resize_controller is not None:
             self.resize_controller.gridlines_removed()
 
+    @property
+    def gridline_count(self):
+        """How many gridlines are drawn."""
+        return len(self.gridline_segments) if self.gridline_actors else 0
+
     def _show_gridlines(self, segments: List[Dict]):
-        """Draw the gridlines, moving the ones already there if possible."""
-        if self.gridline_actors and len(segments) == len(self.gridline_actors):
-            for actor, seg in zip(self.gridline_actors, segments):
-                self._place_cylinder(actor, seg['start'], seg['end'])
-        else:
+        """Draw the gridlines as instances of one mesh, moving the ones
+        already there when the number of lines is unchanged."""
+        segments = [s for s in segments
+                    if KismetMathLibrary.Vector_Distance(s['start'], s['end']) >= 0.01]
+        ism = self._gridline_component() if segments else None
+        if ism is None:
             self._clear_gridlines()
-            segments = [s for s in segments
-                        if self._spawn_cylinder_between_points(s['start'], s['end'])]
+            segments = []
+        else:
+            at = self.gridline_actors[0].get_actor_location()
+            self._gridline_drawn_at = at
+            transforms = [self._gridline_transform(s, at) for s in segments]
+            if ism.GetInstanceCount() == len(transforms):
+                last = len(transforms) - 1
+                for i, t in enumerate(transforms):
+                    ism.UpdateInstanceTransform(i, t, False, i == last, True)
+            else:
+                ism.ClearInstances()
+                for t in transforms:
+                    ism.AddInstance(t)
         self.gridline_segments = segments
         self.gridline_metadata = {
-            a: s['meta'] for a, s in zip(self.gridline_actors, segments)
-            if s['meta'] is not None}
+            i: s['meta'] for i, s in enumerate(segments) if s['meta'] is not None}
 
         if self.resize_controller is not None:
             self.resize_controller.gridlines_changed()
@@ -901,8 +1074,60 @@ class UnrealTableRenderer:
                 watch(self.resize_controller)
 
         if self.aggressive_debug:
-            ue.log(f"Rendered {len(self.gridline_actors)} gridlines "
+            ue.log(f"Rendered {self.gridline_count} gridlines "
                    f"({len(self.gridline_metadata)} resizable)")
+
+    def _gridline_component(self):
+        """The InstancedStaticMeshComponent of the gridlines, made on first use."""
+        if self.gridline_actors:
+            try:
+                if self.gridline_actors[0].is_valid():
+                    return self._gridline_ism
+            except Exception:
+                pass        # destroyed
+            self._clear_gridlines()
+        if not self.cylinder_mesh or self.world is None:
+            return None
+        from unreal_engine.classes import Material
+        actor = self.world.actor_spawn(Actor)
+        ism = actor.add_actor_root_component(InstancedStaticMeshComponent, 'Gridlines')
+        ism.Mobility = EComponentMobility.Movable
+        ism.SetStaticMesh(self.cylinder_mesh)
+        try:
+            ism.set_material(0, ue.load_object(Material, self.GRIDLINE_MATERIAL))
+        except Exception as e:
+            ue.log_warning(f"Gridline material: {e}")
+        # After add_actor_root_component, which resets the transform
+        if self._last_world_location is not None:
+            actor.set_actor_location(self._last_world_location)
+        self.gridline_actors = [actor]
+        self._gridline_ism = ism
+        return ism
+
+    def _gridline_transform(self, segment, at, factor=1.0):
+        """Transform of a gridline instance, relative to the actor at *at*."""
+        start, end = segment['start'], segment['end']
+        mid = FVector((start.x + end.x) / 2 - at.x, (start.y + end.y) / 2 - at.y,
+                      (start.z + end.z) / 2 - at.z)
+        rotation = KismetMathLibrary.FindLookAtRotation(start, end)
+        rotation.pitch += 90
+        length = KismetMathLibrary.Vector_Distance(start, end)
+        t = self.gridline_thickness * factor
+        return FTransform(mid, rotation, FVector(t, t, length / 100.0))
+
+    def set_gridline_thickness(self, line, factor):
+        """Draw gridline *line* *factor* times as thick (1: normal)."""
+        ism = self._gridline_ism
+        if (ism is None or self._gridline_drawn_at is None
+                or not 0 <= line < len(self.gridline_segments)):
+            return
+        try:
+            ism.UpdateInstanceTransform(
+                line, self._gridline_transform(self.gridline_segments[line],
+                                               self._gridline_drawn_at, factor),
+                False, True, True)
+        except Exception:
+            pass            # destroyed with the table
 
     def _compute_gridline_segments(self, table: Table, world_location: FVector,
                                    origin_cell: Tuple[int, ...]) -> List[Dict]:
@@ -1167,29 +1392,6 @@ class UnrealTableRenderer:
 
         return segments
     
-    def _spawn_cylinder_between_points(self, start: FVector, end: FVector):
-        if not self.cylinder_mesh:
-            return None
-
-        if KismetMathLibrary.Vector_Distance(start, end) < 0.01:
-            return None
-
-        cylinder = self.world.actor_spawn(StaticMeshActor)
-        cylinder.StaticMeshComponent.Mobility = EComponentMobility.Movable
-        cylinder.StaticMeshComponent.SetStaticMesh(self.cylinder_mesh)
-        self._place_cylinder(cylinder, start, end)
-
-        self.gridline_actors.append(cylinder)
-        return cylinder
-
-    def _place_cylinder(self, cylinder, start: FVector, end: FVector):
-        mid = FVector((start.x + end.x) / 2, (start.y + end.y) / 2, (start.z + end.z) / 2)
-        rotation = KismetMathLibrary.FindLookAtRotation(start, end)
-        rotation.pitch += 90
-        length = KismetMathLibrary.Vector_Distance(start, end)
-        cylinder.set_actor_transform(FTransform(mid, rotation, FVector(
-            self.gridline_thickness, self.gridline_thickness, length / 100.0)))
-
     def _render_nd_table(self, table: Table, base_location: FVector,
                         render_gridlines: bool, render_text: bool):
         if self.aggressive_debug:
@@ -1276,22 +1478,30 @@ class UnrealTableRenderer:
                    f"block=({size[0]:.0f}, {size[1]:.0f}, {size[2]:.0f})  "
                    f"spacing=({spacing_x:.0f}, {spacing_y:.0f}, {spacing_z:.0f})")
 
+        # The grid's directions (spread_handles turns them) and how far apart
+        # blocks go along each
+        from .spread_handles import step
+        spacing = (spacing_x, spacing_y, spacing_z)
+        directions = [self.spread_direction(axis) for axis in range(3)]
+        steps = [step(d, spacing) for d in directions]
+        turned = any(d is not None for d in self.spread_directions)
+        base = np.array([base_location.x, base_location.y, base_location.z])
+        self.block_offsets = {}
+
         for idx, (extra_combo, slice_3d, actors, label) in enumerate(blocks):
             col = idx % grid_cols
             row = (idx // grid_cols) % grid_rows
             layer = idx // (grid_cols * grid_rows)
 
+            where = base + sum(n * s * d for n, s, d in
+                               zip((col, row, layer), steps, directions))
             # Negative indices step up and down, unless layers need the height
-            if has_negative and grid_layers == 1:
-                z_offset = sum(extra_combo) * spacing_z / (extra_dims + 1)
-            else:
-                z_offset = -layer * spacing_z
-
-            slice_location = FVector(
-                base_location.x + col * spacing_x,
-                base_location.y + row * spacing_y,
-                base_location.z + z_offset
-            )
+            if has_negative and grid_layers == 1 and not turned:
+                where[2] += sum(extra_combo) * spacing_z / (extra_dims + 1)
+            slice_location = FVector(*(float(c) for c in where))
+            self.block_offsets[tuple(extra_combo)] = tuple(float(c) for c in where - base)
+            if idx == 0:
+                first_location = where
 
             if self.aggressive_debug:
                 ue.log(f"[RENDER nD] slice {idx}/{total_slices}  "
@@ -1307,7 +1517,26 @@ class UnrealTableRenderer:
                 label.set_actor_location(FVector(
                     slice_location.x, slice_location.y,
                     slice_location.z + self.LABEL_OFFSET))
+
+        if blocks and self.editable and self._last_render_gridlines:
+            self._layout_spread_handles(first_location, slice_shape, spacing,
+                                        (grid_cols, grid_rows, grid_layers))
+        elif self.spread_handles is not None:
+            self.spread_handles.clear()
         return segments
+
+    def _layout_spread_handles(self, first_location, slice_shape, spacing, counts):
+        """A sphere beside the first block for each direction it spreads in."""
+        center = np.array(first_location, float)
+        for axis in range(3):
+            span = sum(self.get_effective_size(axis, i) for i in range(slice_shape[axis]))
+            d = UnrealAxisPresets.get_orientation_vector(self.orientation_preset, axis)
+            center += np.array([d.x, d.y, d.z]) * span / 2
+        if self.spread_handles is None:
+            from .spread_handles import SpreadHandles
+            self.spread_handles = SpreadHandles(self)
+        self.spread_handles.layout(
+            center, [axis for axis in range(3) if counts[axis] > 1], spacing)
 
     def get_bounds(self):
         """(min, max) corners of everything rendered, or None."""
@@ -1335,9 +1564,14 @@ class UnrealTableRenderer:
                 ue.log_warning(f"Failed label: {e}")
     
     def clear_rendering(self):
+        if self.sheet_selection is not None:
+            self.sheet_selection.destroy()
+            self.sheet_selection = None
         self._destroy_actors(list(self.cell_actors.values()))
         self._clear_gridlines()
         self._clear_empty_cubes()
+        if self.spread_handles is not None:
+            self.spread_handles.clear()
         self._opened = set()
         self.cell_actors.clear()
         self._blocks = []

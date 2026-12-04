@@ -201,7 +201,7 @@ I wanted to build a system for multidimensional tables and multidimensional plot
 ## Fun stats
 - Unreal Engine 4 has ~16,000,000 lines of code
 - 20tab/UnrealEnginePython is ~70,000 lines of code
-- starcel-ue4 is ~35,000 lines of Python code and ~2000 lines of C++ code
+- starcel-ue4 is ~75,000 lines of Python code and ~2500 lines of C++ code
 - starcel-ue4 was written in 6 months
 
 

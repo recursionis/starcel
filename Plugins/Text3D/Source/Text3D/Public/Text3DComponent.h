@@ -128,6 +128,16 @@ public:
 	bool bScaleProportionally;
 
 	/**
+	 * Style flags per character of Text: 1 = bold, 2 = italic, 4 = underline (add them to combine).
+	 * Indexed by Unicode character, so a character outside the BMP (two UTF-16 units) has one entry,
+	 * matching Python string indices. Characters past the end of the array have no style.
+	 * Use SetCharacterStyle to change it; it is kept as-is when Text changes, so callers that
+	 * insert or delete characters should call InsertCharacterStyles / RemoveCharacterStyles first.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadOnly, AdvancedDisplay, Category = "Text3D|Style")
+	TArray<uint8> CharacterStyles;
+
+	/**
 	 * Delegate called after text is rebuilt
 	 */
 	DECLARE_MULTICAST_DELEGATE(FTextGenerated);
@@ -222,6 +232,33 @@ public:
 	UFUNCTION(BlueprintCallable, Category = "Rendering|Components|Text3D")
 	void SetFreeze(const bool bFreeze);
 
+	/** Turn style flags (1 = bold, 2 = italic, 4 = underline) on or off for Count characters from Start, then rebuild */
+	UFUNCTION(BlueprintCallable, Category = "Rendering|Components|Text3D|Style")
+	void SetCharacterStyle(const int32 Start, const int32 Count, const int32 StyleFlags, const bool bEnable);
+
+	/** Style flags of one character (0 if it has none) */
+	UFUNCTION(BlueprintPure, Category = "Rendering|Components|Text3D|Style")
+	int32 GetCharacterStyle(const int32 Index) const;
+
+	/**
+	 * True if every character in the range has all of StyleFlags. Whitespace is ignored unless the
+	 * range is only whitespace, so a selection that includes the spaces between words still counts as bold.
+	 */
+	UFUNCTION(BlueprintPure, Category = "Rendering|Components|Text3D|Style")
+	bool HasCharacterStyle(const int32 Start, const int32 Count, const int32 StyleFlags) const;
+
+	/** Make room for Count new characters at Index, giving them StyleFlags. Does not rebuild: call before setting the new Text. */
+	UFUNCTION(BlueprintCallable, Category = "Rendering|Components|Text3D|Style")
+	void InsertCharacterStyles(const int32 Index, const int32 Count, const int32 StyleFlags);
+
+	/** Drop the styles of Count characters from Index. Does not rebuild: call before setting the new Text. */
+	UFUNCTION(BlueprintCallable, Category = "Rendering|Components|Text3D|Style")
+	void RemoveCharacterStyles(const int32 Index, const int32 Count);
+
+	/** Remove all character styles and rebuild */
+	UFUNCTION(BlueprintCallable, Category = "Rendering|Components|Text3D|Style")
+	void ClearCharacterStyles();
+
 
 	int32 GetGlyphCount();
 	USceneComponent* GetGlyphKerningComponent(int32 Index);
@@ -244,6 +281,16 @@ private:
 
 	UPROPERTY(Transient)
 	TArray<UStaticMeshComponent*> CharacterMeshes;
+
+	/** Underline bars, one per run of underlined characters on a line. Kept apart from CharacterMeshes so glyph indices stay one mesh per visible character. */
+	UPROPERTY(Transient)
+	TArray<UStaticMeshComponent*> UnderlineMeshes;
+
+	/** Apply CharacterStyles to the shaped glyphs of String: bold/italic glyph variants, bold advance, underline flags */
+	void ApplyCharacterStyles(const FString& String);
+	void TrimCharacterStyles();
+	void ClearUnderlines();
+	void BuildUnderlines();
 
 	class UMaterialInterface* GetMaterial(const EText3DGroupType Type) const;
 	void SetMaterial(const EText3DGroupType Type, class UMaterialInterface* Material);

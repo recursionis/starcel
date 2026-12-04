@@ -244,7 +244,7 @@ void FTextShaper::PerformHarfBuzzTextShaping(const FT_Face Face, const TCHAR* Te
 		const int32 CurrentGlyphEntryIndex = OutShapedLines.Last().GlyphsToRender.AddDefaulted();
 		FShapedGlyphEntry& ShapedGlyphEntry = OutShapedLines.Last().GlyphsToRender[CurrentGlyphEntryIndex];
 		ShapedGlyphEntry.GlyphIndex = HarfBuzzGlyphInfo[Index].codepoint;
-		ShapedGlyphEntry.SourceIndex = Index;
+		ShapedGlyphEntry.SourceIndex = CurrentCharIndex;
 		ShapedGlyphEntry.XAdvance = HarfBuzzGlyphPos[Index].x_advance * FontInverseScale;
 		ShapedGlyphEntry.YAdvance = HarfBuzzGlyphPos[Index].y_advance * FontInverseScale;
 		ShapedGlyphEntry.XOffset = HarfBuzzGlyphPos[Index].x_offset * FontInverseScale;

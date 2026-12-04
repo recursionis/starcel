@@ -54,7 +54,8 @@ The multivector is updated in place, so every function() subject depending on it
 follows. Of a function returning
 the whole list, the points it returns again each time (rather than new ones) are.
 
-Dragging anywhere else on a 3D graph turns it around its centre, as in ganja.
+Dragging anywhere else does nothing: graphs never move. (With Mouse.TURNS = True
+it turns a 3D graph around its centre, as in ganja.)
 
 kingdon's own method works too:   alg.graph(A, B, graph_widget=UnrealGraph)
 
@@ -1385,6 +1386,8 @@ class Mouse:
     """Drags points and turns 3D graphs. Knows rays, not Unreal."""
 
     TURN = 1.5                   # radians per graph radius dragged
+    TURNS = False                # may a drag beside the points turn a 3D graph?
+                                 # (off: graphs never move when dragged)
 
     TOLERANCE = 0.012            # radians around the cursor, some 10 pixels
     GROW = 1.6                   # of the point under the cursor
@@ -1426,7 +1429,7 @@ class Mouse:
             hit = self._on_plane(origin - g._origin(), direction)
             if hit is not None:
                 self.held, self.grip = found, at - hit
-        elif pressed:
+        elif pressed and self.TURNS:
             self.turning = self.pick_graph(graphs, origin, direction)
             self.before = direction
 

@@ -5,7 +5,9 @@ plot_color_controls.py — change plot colours live, from keys or the console
 Keys (bound by test_spawn_all when it has an input manager):
     ]           next colormap
     [           previous colormap
-    C           next colour function (default → height → radius → ...)
+    (unbound)   next colour function (default → height → radius → ...);
+                C cycles the cameras now (camera_settings.py). F is free if
+                you want a key for it: see bind().
     Backslash   back to the colours the plots were made with
 
 Console (PIE):
@@ -93,10 +95,12 @@ class PlotColorControls:
         """Bind the keys on a HotkeyManager; ignored while typing in a Text3D."""
         for key, fn in (('RightBracket', self.next_colormap),
                         ('LeftBracket', self.previous_colormap),
-                        ('C', self.next_color_function),
+                        # C cycles the cameras now (camera_settings.py).
+                        # F is unused if the colour function wants a key:
+                        # ('F', self.next_color_function),
                         ('Backslash', self.reset)):
             input_manager.bind_press(key, self._unless_typing(fn))
-        _log('keys: [ ] colormap, C color function, \\ reset')
+        _log('keys: [ ] colormap, \\ reset')
 
     @staticmethod
     def _unless_typing(fn):

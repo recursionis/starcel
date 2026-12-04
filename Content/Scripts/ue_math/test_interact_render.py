@@ -84,6 +84,7 @@ def steps(log):
              'forward': np.array([1.0, 0, 0])}
     click_helpers.is_mouse_down = lambda pc: mouse['down']
     plot_grab._button = lambda pc: mouse['down']
+    plot_grab.Grab.turns = True         # off in play; this checks turning too
     plot_grab._ray = lambda pc: (
         None if mouse['ray'] is None else (*mouse['ray'], mouse['forward']))
     plot_scroll.pointer_ray = lambda pc: (vec(mouse['ray'][0]), vec(mouse['ray'][1]))

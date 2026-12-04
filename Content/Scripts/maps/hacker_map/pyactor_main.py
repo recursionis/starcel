@@ -501,6 +501,9 @@ class Main:
         """Wheel over: terminal = scrollback, filesystem = scroll the
         listing, network = zoom the globe (clipped to its window). Elsewhere: the
         plot under the cursor, if any."""
+        import plot_scroll
+        if plot_scroll.table_wheel(steps):      # selecting a table's layers
+            return
         panel, hit = self._panel_under_cursor()
         if panel is None:
             import plot_scroll

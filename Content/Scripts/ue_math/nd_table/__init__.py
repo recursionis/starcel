@@ -225,15 +225,17 @@ def example_text_sizing_test(base_location=None):
     print("=" * 70)
     print("TEXT SIZING TESTS COMPLETE")
     print(f"Total cells: {sum(len(r.cell_actors) for r in renderers)}")
-    print(f"Total gridlines: {sum(len(r.gridline_actors) for r in renderers)}")
+    print(f"Total gridlines: {sum(r.gridline_count for r in renderers)}")
     print("=" * 70)
     print()
     return renderers
 
 
-def test_nd_table_grid(base_location=None):
+def test_nd_table_grid(base_location=None, cube_cells=False):
     """
     Comprehensive nD table rendering test (2D through 6D).
+
+    cube_cells: every cell of a table is the same square / cube.
 
     Returns the renderers, one per table.
     """
@@ -266,7 +268,8 @@ def test_nd_table_grid(base_location=None):
             orientation_preset='wall_table',
             text_mode='3d',
             debug=False,
-            aggressive_debug=True
+            aggressive_debug=True,
+            cube_cells=cube_cells,
         )
         location = _FV(base_location.x + cursor.x, base_location.y + cursor.y,
                        base_location.z + cursor.z)
@@ -401,7 +404,7 @@ def test_nd_table_grid(base_location=None):
     _log(f"6D rendered ({count} cells)\n")
 
     n_cells = sum(len(r.cell_actors) for r in renderers)
-    n_lines = sum(len(r.gridline_actors) for r in renderers)
+    n_lines = sum(r.gridline_count for r in renderers)
     _log("=" * 70)
     _log(f"ALL TESTS COMPLETE")
     _log(f"Cells: {n_cells}, Gridlines: {n_lines}")

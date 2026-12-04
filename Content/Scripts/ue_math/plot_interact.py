@@ -12,8 +12,8 @@ as there is time it is sampled again for the new view, and cut off at the frame.
 Coordinates called uu are relative to the plot's origin and unrotated.
 
 Mouse (ue_math.plot_grab, plot_scroll):
-    left drag on a line         rotate
-    left drag elsewhere on it   move around in the plot
+    left drag on it             move around in the plot (the plot stays put;
+                                plot_grab.Grab.turns lets a line drag rotate)
     wheel                       zoom where the pointer is
 """
 

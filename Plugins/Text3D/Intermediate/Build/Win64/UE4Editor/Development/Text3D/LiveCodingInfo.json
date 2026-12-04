@@ -13,18 +13,18 @@
 			"Part.cpp.obj",
 			"Text3DActor.cpp.obj",
 			"Text3DCharacterTransform.cpp.obj",
+			"Text3DPrivate.cpp.obj",
 			"Text3DComponent.cpp.obj",
 			"Text3DEngineSubsystem.cpp.obj",
-			"Text3DPrivate.cpp.obj",
 			"TextShaper.cpp.obj"
 		],
 		"Module.Text3D.gen.cpp.obj": [
 			"BevelType.gen.cpp.obj",
-			"Text3D.init.gen.cpp.obj",
 			"Text3DActor.gen.cpp.obj",
 			"Text3DCharacterTransform.gen.cpp.obj",
-			"Text3DComponent.gen.cpp.obj",
-			"Text3DEngineSubsystem.gen.cpp.obj"
+			"Text3DEngineSubsystem.gen.cpp.obj",
+			"Text3D.init.gen.cpp.obj",
+			"Text3DComponent.gen.cpp.obj"
 		]
 	}
 }

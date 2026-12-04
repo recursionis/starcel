@@ -21,7 +21,7 @@ void EmptyLinkFunctionForGeneratedCodeText3D_init() {}
 				nullptr,
 				0,
 				PKG_CompiledIn | 0x00000000,
-				0xF77F308C,
+				0x35C59945,
 				0xBDD73620,
 				METADATA_PARAMS(nullptr, 0)
 			};

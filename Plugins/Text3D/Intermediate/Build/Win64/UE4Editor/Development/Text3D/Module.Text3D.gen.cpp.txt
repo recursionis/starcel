@@ -3,17 +3,12 @@ C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Intermediate/Bui
 C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\CoreUObject\Public\UObject/GeneratedCppIncludes.h
 C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\CoreUObject\Public\UObject/MetaData.h
 C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Source\Text3D/Public/BevelType.h
-C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Intermediate/Build/Win64/UE4Editor/Inc/Text3D/Text3D.init.gen.cpp
 C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Intermediate/Build/Win64/UE4Editor/Inc/Text3D/Text3DActor.gen.cpp
 C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Source\Text3D/Public/Text3DActor.h
 C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Intermediate\Build\Win64\UE4Editor\Inc\Text3D\Text3DActor.generated.h
 C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Intermediate/Build/Win64/UE4Editor/Inc/Text3D/Text3DCharacterTransform.gen.cpp
 C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Source\Text3D/Public/Text3DCharacterTransform.h
 C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Intermediate\Build\Win64\UE4Editor\Inc\Text3D\Text3DCharacterTransform.generated.h
-C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Intermediate/Build/Win64/UE4Editor/Inc/Text3D/Text3DComponent.gen.cpp
-C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Source\Text3D/Public/Text3DComponent.h
-C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Source\Text3D\Public\Mesh.h
-C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Intermediate\Build\Win64\UE4Editor\Inc\Text3D\Text3DComponent.generated.h
 C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Intermediate/Build/Win64/UE4Editor/Inc/Text3D/Text3DEngineSubsystem.gen.cpp
 C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Source\Text3D/Private/Text3DEngineSubsystem.h
 C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Source\Text3D\Private\Text3DPrivate.h

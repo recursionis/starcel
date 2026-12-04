@@ -145,12 +145,12 @@ class SystemPanel(BasePanel):
         from ue_math.nd_table.ndtable import Table
         from ue_math.nd_table.unreal_integration import UnrealTableRenderer
         rows = 5
-        t = Table(shape=(4, rows))
+        t = Table(shape=(rows, 4))
         for r in range(rows):
-            t[(0, r)] = '00000'
-            t[(1, r)] = 'process-name'
-            t[(2, r)] = '00.0%'
-            t[(3, r)] = '0.0%'
+            t[(r, 0)] = '00000'
+            t[(r, 1)] = 'process-name'
+            t[(r, 2)] = '00.0%'
+            t[(r, 3)] = '0.0%'
         self.proc_renderer = UnrealTableRenderer(
             world=ui.get_world(), cell_spacing=60.0, orientation_preset='wall_table',
             text_mode='3d', enable_resize=False, auto_size=False, editable=False,
@@ -159,9 +159,9 @@ class SystemPanel(BasePanel):
         # after spawning gives ~0 (glyphs aren't built yet), which collapsed
         # the columns on top of each other.
         for c, chars in enumerate(PROC_COLS):
-            self.proc_renderer.set_user_size(0, c, chars * CHAR_UU)
+            self.proc_renderer.set_user_size(1, c, chars * CHAR_UU)
         for r in range(rows):
-            self.proc_renderer.set_user_size(1, r, ROW_UU)
+            self.proc_renderer.set_user_size(0, r, ROW_UU)
         self.proc_cells = ui.adopt_table(self, self.proc_renderer, t, 6, 472, 288, 104)
 
     def _build_clipboard(self):
@@ -204,7 +204,7 @@ class SystemPanel(BasePanel):
                 vals = (str(p.get('pid', '')), str(p.get('name', ''))[:PROC_COLS[1] - 1],
                         f"{p.get('cpu', 0):.1f}%" if p else '', f"{p.get('mem', 0):.1f}%" if p else '')
                 for c, v in enumerate(vals):
-                    ui.set_text(self.proc_cells.get((c, r)), v or ' ')
+                    ui.set_text(self.proc_cells.get((r, c)), v or ' ')
 
 
 # NETWORK

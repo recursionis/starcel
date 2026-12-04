@@ -419,6 +419,9 @@ class PyActorStickMan:
 
     def _on_scroll_up(self):
         """Ctrl: grow / Alt: camera closer / Shift: faster / none: zoom plot"""
+        import plot_scroll
+        if self._alive() and plot_scroll.table_wheel(+1):   # a table's layers
+            return
         if not self._alive() or self._is_typing():
             return
         if self.input.is_key_down("Ctrl"):
@@ -435,6 +438,9 @@ class PyActorStickMan:
 
     def _on_scroll_down(self):
         """Ctrl: shrink / Alt: camera farther / Shift: slower / none: zoom plot"""
+        import plot_scroll
+        if self._alive() and plot_scroll.table_wheel(-1):   # a table's layers
+            return
         if not self._alive() or self._is_typing():
             return
         if self.input.is_key_down("Ctrl"):

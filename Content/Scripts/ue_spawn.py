@@ -1483,7 +1483,7 @@ def spawn_earth(location=None, rotation=None, scale=FVector(0.00001, 0.00001, 0.
 def spawn_table(table, location=None, world_location=None,
                 orientation='wall_table', render_gridlines=True,
                 render_text=True, cell_spacing=100.0, auto_size=True,
-                editable=True):
+                editable=True, cube_cells=False):
     """
     Render an nd_table.Table as Text3D actors in the world.
 
@@ -1501,6 +1501,8 @@ def spawn_table(table, location=None, world_location=None,
                              the table keeps its current cell sizes.
     editable        : bool   click a cell to type in it, Ctrl+Enter to run it
                              (results land in ``cell_actor.cell_data``).
+    cube_cells      : bool   every cell the same square / cube (the size of
+                             the biggest row, column or layer).
 
     Returns
     -------
@@ -1518,6 +1520,7 @@ def spawn_table(table, location=None, world_location=None,
         text_mode='3d',
         auto_size=auto_size,
         editable=editable,
+        cube_cells=cube_cells,
     )
     renderer.render_table(table, world_location=loc,
                           render_gridlines=render_gridlines,
@@ -1572,7 +1575,7 @@ def spawn_table_actor(table=None, location=None, rotation=None,
 # spawn_nd_table — comprehensive nD table grid (2D 10x10 through 7D)
 
 def spawn_nd_table(location=None, rotation=None, scale=None,
-                   source_path=None):
+                   source_path=None, cube_cells=False):
     """
     Spawn the comprehensive nD table grid (2D through 7D).
 
@@ -1597,7 +1600,8 @@ def spawn_nd_table(location=None, rotation=None, scale=None,
     if location is None:
         location = FVector(0, 0, 700)
 
-    renderers = test_nd_table_grid(base_location=location)
+    renderers = test_nd_table_grid(base_location=location,
+                                   cube_cells=cube_cells)
 
     if source_path is not None:
         for renderer in renderers:

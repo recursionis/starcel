@@ -63,7 +63,20 @@ class PyActorGlobalClick:
 
     @classmethod
     def is_any_focused(cls):
-        return _STATE['focused'] is not None
+        """Is the keyboard taken: a text being typed in, or a table's cell
+        selection (arrows, typing over a cell...)?"""
+        return (_STATE['focused'] is not None
+                or _STATE.get('keyboard_owner') is not None)
+
+    @classmethod
+    def set_keyboard_owner(cls, owner):
+        """Something other than a text that takes the keyboard (a table's
+        cell selection), or None."""
+        _STATE['keyboard_owner'] = owner
+
+    @classmethod
+    def get_keyboard_owner(cls):
+        return _STATE.get('keyboard_owner')
 
     @classmethod
     def add_unfocus_handler(cls, fn):

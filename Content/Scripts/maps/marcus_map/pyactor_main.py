@@ -244,6 +244,9 @@ class Main:
         self.marcus.chat()
 
     def _popout_tick(self):
+        if self.popout.warning:
+            ue.log_warning(f'marcus_map: chat window: {self.popout.warning}')
+            self.popout.warning = None
         for text in self.popout.sent():
             self.marcus(text)
         if self.popout.closed:

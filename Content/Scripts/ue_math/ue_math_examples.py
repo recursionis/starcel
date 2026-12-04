@@ -83,20 +83,38 @@ except ImportError:
 
 _PASS = 0
 _FAIL = 0
+_TIMINGS = []   # (label, seconds, ok) in run order
 
 def _run(label: str, fn):
     global _PASS, _FAIL
+    import time
     print(f"\n{'='*60}")
     print(f"  TEST: {label}")
     print(f"{'='*60}")
+    t0 = time.perf_counter()
     try:
         fn()
-        print(f"  [OK] {label}")
+        secs = time.perf_counter() - t0
+        print(f"  [OK] {label}  ({secs:.2f}s)")
         _PASS += 1
+        _TIMINGS.append((label, secs, True))
     except Exception as e:
-        print(f"  [FAIL] {label}: {e}")
+        secs = time.perf_counter() - t0
+        print(f"  [FAIL] {label}: {e}  ({secs:.2f}s)")
         traceback.print_exc()
         _FAIL += 1
+        _TIMINGS.append((label, secs, False))
+
+
+def _print_timings(top=None):
+    """Print the tests run so far, slowest first, with their share of the total."""
+    total = sum(s for _, s, _ in _TIMINGS) or 1e-9
+    rows = sorted(_TIMINGS, key=lambda r: -r[1])[:top]
+    print(f"\n  Slowest tests (total {total:.2f}s):")
+    print(f"  {'elapsed':>8}  {'share':>6}  test")
+    for label, secs, ok in rows:
+        flag = '' if ok else '  [FAIL]'
+        print(f"  {secs:7.2f}s  {100 * secs / total:5.1f}%  {label}{flag}")
 
 
 def _make(mode='2d',
@@ -1280,6 +1298,8 @@ if __name__ == '__main__':
         if filter_str and filter_str not in name.lower():
             continue
         _run(name, fn)
+
+    _print_timings()
 
     print(f"\n{'='*60}")
     print(f"  Results: {_PASS} passed  {_FAIL} failed  "

@@ -131,29 +131,27 @@ class FileExplorer:
         n_cols = len(headers)
         n_rows = len(results) + 1   # header + N files
 
-        # wall_table: axis 0 -> +Y (right), axis 1 -> -Z (down).
-        # So axis 0 = columns (go across), axis 1 = rows (go down).
-        # Shape is (cols, rows); indexing is t[col, row].
-        t = Table(shape=(n_cols, n_rows))
+        # wall_table: axis 0 (rows) -> -Z (down), axis 1 (columns) -> +Y
+        # (right). Shape is (rows, cols); indexing is t[row, col].
+        t = Table(shape=(n_rows, n_cols))
 
         for ci, h in enumerate(headers):
-            t[(ci, 0)] = h
+            t[(0, ci)] = h
 
         for ri, item in enumerate(results):
             name = item.get('name', '')
             full = item.get('full_path') or name
             is_folder = item.get('is_folder', False)
             ext = 'folder' if is_folder else (os.path.splitext(name)[1] or '?')
-            t[(self.ICON_COL, ri + 1)] = ''
-            t[(1, ri + 1)] = name
-            t[(2, ri + 1)] = '-' if is_folder else (human_size(item.get('size')) or '?')
-            t[(3, ri + 1)] = self._mtime_str(full)
-            t[(4, ri + 1)] = ext
+            t[(ri + 1, self.ICON_COL)] = ''
+            t[(ri + 1, 1)] = name
+            t[(ri + 1, 2)] = '-' if is_folder else (human_size(item.get('size')) or '?')
+            t[(ri + 1, 3)] = self._mtime_str(full)
+            t[(ri + 1, 4)] = ext
 
-        # Reserve a fixed width for the icon column. axis 0 in this table is
-        # the column axis (shape=(n_cols, n_rows)), and the renderer maps
-        # axis 0 -> cell_width_per_row (the Y-extent of each column slot).
-        self.renderer.set_user_size(0, self.ICON_COL, self.ICON_COL_WIDTH)
+        # Reserve a fixed width for the icon column (axis 1 is the column
+        # axis, which runs along Y).
+        self.renderer.set_user_size(1, self.ICON_COL, self.ICON_COL_WIDTH)
 
         try:
             self.renderer.render_table(t, world_location=self.location)
@@ -196,7 +194,7 @@ class FileExplorer:
             if not full:
                 continue
 
-            icon_cell = self.renderer.cell_actors.get((self.ICON_COL, ri + 1))
+            icon_cell = self.renderer.cell_actors.get((ri + 1, self.ICON_COL))
             if icon_cell is None:
                 continue
 
@@ -206,11 +204,11 @@ class FileExplorer:
                 continue
 
             # Cell actor location is the Text3D pivot — top-left corner of
-            # the cell in wall_table orientation (axis 0 = +Y, axis 1 = -Z).
+            # the cell in wall_table orientation (axis 0 = -Z, axis 1 = +Y).
             # The sphere mesh is center-pivoted, so to land it in the cell
             # center we shift +width/2 along Y and -height/2 along Z.
-            row_h = self.renderer.get_effective_size(1, ri + 1)
-            col_w = self.renderer.get_effective_size(0, self.ICON_COL)
+            row_h = self.renderer.get_effective_size(0, ri + 1)
+            col_w = self.renderer.get_effective_size(1, self.ICON_COL)
             icon_loc = FVector(
                 cell_loc.x,
                 cell_loc.y + col_w / 2.0,

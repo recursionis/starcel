@@ -754,6 +754,7 @@ class View(unittest.TestCase):
                            (V3, V3.vector([0, 0, 1]), {}),
                            (P3, pt3(0, 0, 1), {'orientation': 'ground'})):
             g, m = self.view(alg, A, **kw), ga_graph.Mouse()
+            m.TURNS = True
             self.aim_world(g, m, (0, 60, 60), True)
             self.assertIs(m.turning, g)
             self.aim_world(g, m, (0, 100, 60), True)
@@ -774,6 +775,7 @@ class View(unittest.TestCase):
 
     def drag(self, g, start, end, **kw):
         m = ga_graph.Mouse()
+        m.TURNS = True
         self.aim_world(g, m, start, True, **kw)
         self.aim_world(g, m, end, True, **kw)
         self.aim_world(g, m, end, False, **kw)
@@ -851,6 +853,13 @@ class View(unittest.TestCase):
         at = g.prims[0].pts.copy()
         g.rotate(.5, .5)
         np.testing.assert_array_equal(g.prims[0].pts, at)
+
+    def test_graphs_do_not_move_when_dragged(self):
+        g, m = self.view(P3, pt3(0, 0, 1)), ga_graph.Mouse()
+        self.aim_world(g, m, (0, 60, 60), True)
+        self.aim_world(g, m, (0, 100, 60), True)
+        self.assertIsNone(m.turning)
+        np.testing.assert_array_equal(g.model.turn, np.eye(3))
 
     def test_2d_graphs_do_not_turn(self):
         g, m = self.view(P2, pt2(0, 0)), ga_graph.Mouse()

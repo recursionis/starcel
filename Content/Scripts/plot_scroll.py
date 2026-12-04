@@ -59,6 +59,21 @@ def _blocked(target, pc, origin, direction, distance):
     return not (hasattr(target, 'owns') and target.owns(hit.actor))
 
 
+def table_wheel(steps):
+    """Offer a wheel notch to a table's cell selection first (it selects
+    into the layers while cells are being selected). True when taken; the
+    caller then does nothing else with it."""
+    import sys
+    sheets = sys.modules.get('ue_math.nd_table.sheet_selection')
+    if sheets is None:
+        return False
+    try:
+        return bool(sheets.wheel(steps))
+    except Exception as e:
+        print(f'plot_scroll: cell selection wheel: {e}')
+        return False
+
+
 def scroll(steps, pc=None):
     live = []
     for t in list(_targets):

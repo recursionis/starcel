@@ -647,6 +647,8 @@ class ZarrTable(Table):
             # and self.cells from the array data, so the Table view matches
             # what's on disk.
             self._restore_from_zarr()
+        # Axis indices the zarr array is laid out for (see _sync_shape)
+        self._stored_indices = [list(a.indices) for a in self.axes]
 
         if self.aggressive_debug:
             print(
@@ -806,6 +808,7 @@ class ZarrTable(Table):
             return None
         if not isinstance(idx, tuple) or any(isinstance(i, slice) for i in idx):
             return None
+        self._sync_shape()
         try:
             arr_pos = self._array_position(idx)
         except (ValueError, IndexError):
@@ -831,13 +834,8 @@ class ZarrTable(Table):
         super()._set_cell(idx, value)
 
         # Now mirror the post-state into zarr.
-        try:
-            arr_pos = self._array_position(idx)
-        except (ValueError, IndexError):
-            # Index falls outside the array shape — e.g. add_row appended
-            # without resizing the zarr backend. Resize on demand.
-            self._resize_to_cover(idx)
-            arr_pos = self._array_position(idx)
+        self._sync_shape()
+        arr_pos = self._array_position(idx)
 
         cell = self.cells.get(idx)
         if cell is None:
@@ -864,17 +862,38 @@ class ZarrTable(Table):
         if meta != before:
             self._zarr_group.attrs[_META_KEY] = meta
 
-    def _resize_to_cover(self, idx) -> None:
-        """Grow the zarr array if a write lands past its current shape.
-        Triggered by add_row/add_column/add_layer followed by a write."""
-        new_shape = tuple(len(a) for a in self.axes)
-        if new_shape != self._zarr_arr.shape:
-            self._zarr_arr.resize(new_shape)
-            meta = dict(self._zarr_group.attrs.get(_META_KEY, {}))
-            meta["axes"] = [_axis_to_dict(a) for a in self.axes]
-            self._zarr_group.attrs[_META_KEY] = meta
-            if self.aggressive_debug:
-                print(f"[ZARR TABLE] resized data to {new_shape}")
+    def _sync_shape(self) -> None:
+        """Match the zarr array to the axes after add_row/add_column/
+        add_layer. Those can insert anywhere, shifting the positions of
+        existing cells, so stored values are moved by their index."""
+        old = self._stored_indices
+        if all(len(a.indices) == len(o) for a, o in zip(self.axes, old)):
+            return      # adding rows/columns/layers always changes a length
+        new = [list(a.indices) for a in self.axes]
+        arr = self._zarr_arr
+        new_shape = tuple(len(i) for i in new)
+        appended = len(old) == len(new) and all(
+            n[:len(o)] == o for o, n in zip(old, new))
+        if appended:
+            arr.resize(new_shape)       # existing cells keep their positions
+        else:
+            values = arr[...]
+            moved = np.full(new_shape, self._fill_value, dtype=arr.dtype)
+            old_pos, new_pos = [], []
+            for o, n in zip(old, new):
+                where = {index: p for p, index in enumerate(n)}
+                kept = [p for p, index in enumerate(o) if index in where]
+                old_pos.append(kept)
+                new_pos.append([where[o[p]] for p in kept])
+            moved[np.ix_(*new_pos)] = values[np.ix_(*old_pos)]
+            arr.resize(new_shape)
+            arr[...] = moved
+        self._stored_indices = new
+        meta = dict(self._zarr_group.attrs.get(_META_KEY, {}))
+        meta["axes"] = [_axis_to_dict(a) for a in self.axes]
+        self._zarr_group.attrs[_META_KEY] = meta
+        if self.aggressive_debug:
+            print(f"[ZARR TABLE] resized data to {new_shape}")
 
     def name_cell(self, idx, name: str) -> None:
         super().name_cell(idx, name)
@@ -903,6 +922,7 @@ class ZarrTable(Table):
         """
         slices = tuple(slices)
         data = np.asarray(data)
+        self._sync_shape()
         if self._json_values:
             packed = np.empty(data.shape, dtype=object)
             for pos in np.ndindex(*data.shape):
@@ -939,6 +959,7 @@ class ZarrTable(Table):
     def read_region(self, slices: Union[Sequence[slice], Tuple]) -> np.ndarray:
         """Read a region from zarr as a numpy array (loads only the
         chunks the slice intersects)."""
+        self._sync_shape()
         return self._decode_array(self._zarr_arr[tuple(slices)])
 
     # ----- inspection / control --------------------------------------------
@@ -1002,20 +1023,27 @@ class ZarrTable(Table):
 
     def copy_to(self, other_store, other_path: str = "") -> "ZarrTable":
         """Copy this table's group (data + attrs) into another store."""
+        self._sync_shape()
         target_store = _resolve_store(other_store)
-        zarr.copy(
-            source=self._zarr_group,
-            dest=zarr.open_group(target_store, path=other_path, mode="a"),
-            name=None,
-            log=None,
-            if_exists="replace",
-        )
+        # copy_all copies the data array and the group attrs (axes, formulas,
+        # named cells); zarr.copy needs a name, which a root group lacks.
+        # The copied filters carry the object codec, but zarr warns it is
+        # missing; passing it again would encode every value twice.
+        with warnings.catch_warnings():
+            warnings.filterwarnings("ignore", "missing object_codec",
+                                    FutureWarning)
+            zarr.copy_all(
+                source=self._zarr_group,
+                dest=zarr.open_group(target_store, path=other_path, mode="a"),
+                if_exists="replace",
+            )
         return ZarrTable.open(target_store, path=other_path, mode="r+")
 
     def to_numpy(self, fill_value=None) -> np.ndarray:
         """Override: read straight from zarr instead of walking
         self.cells. Loads the whole array into memory — for big tables
         prefer read_region()."""
+        self._sync_shape()
         if fill_value is None:
             return self._decode_array(self._zarr_arr[...])
         # For non-default fill, write into a fresh array.

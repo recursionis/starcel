@@ -2,7 +2,8 @@
 
 UnrealTableRenderer creates a GridlineResizeController when enable_resize is
 on and calls watch() once its gridlines are drawn. A single ticker then serves
-every table, whether or not it is hosted on a PyActor.
+every table, whether or not it is hosted on a PyActor, and the spread
+direction spheres of 4D+ tables (spread_handles.SpreadHandles) as well.
 
 Lines are picked by how close the mouse ray passes to them instead of by a
 collision trace (they are only a few units thick). With the mouse cursor
@@ -34,11 +35,23 @@ def _arr(v):
     return np.array([v.x, v.y, v.z], float)
 
 
-def _is_valid(actor):
+def _in_world(actor):
+    """Valid and still in a world (not left over from an ended PIE / map)."""
     try:
-        return actor.is_valid()
+        return actor.is_valid() and actor.get_world() is not None
     except Exception:
-        return False        # destroyed ("invalid state")
+        return False        # "unable to retrieve UWorld from uobject"
+
+
+_logged = set()
+
+
+def _warn_once(e):
+    """Log each distinct error once instead of every frame."""
+    key = repr(e)
+    if key not in _logged:
+        _logged.add(key)
+        ue.log_warning(f'table resize: {key}')
 
 
 def _vec(a):
@@ -66,7 +79,7 @@ def _tick(dt):
         _update()
     except Exception as e:
         _reset()
-        ue.log_warning(f'table resize: {e!r}')
+        _warn_once(e)
     return True
 
 
@@ -77,7 +90,7 @@ def _reset():
         try:
             controller.cancel()
         except Exception as e:
-            ue.log_warning(f'table resize: {e!r}')
+            _warn_once(e)
 
 
 def _update():
@@ -87,7 +100,7 @@ def _update():
         _reset()
     if not _controllers:
         return
-    pc = _controllers[0].renderer.gridline_actors[0].get_player_controller()
+    pc = _controllers[0].any_actor().get_player_controller()
     if pc is None:
         return
     down = is_mouse_down(pc)
@@ -115,7 +128,7 @@ def step(pc, ray, down, pressed):
             hit = c.pick(*ray)
             if hit is not None and (best is None or hit[0] < best[0]):
                 best = (hit[0], c, hit[1], hit[2])
-        if best is not None and not _reachable(pc, ray, *best[1:]):
+        if best is not None and not best[1].reachable(pc, ray, *best[2:]):
             best = None
 
     if best is None:
@@ -142,23 +155,6 @@ def _mouse_taken():
     points = getattr(sys.modules.get('ue_math.ga_graph'), 'MOUSE', None)
     return (getattr(plots, 'held', None) is not None
             or getattr(points, 'held', None) is not None)
-
-
-def _reachable(pc, ray, controller, line, pick):
-    """False when something solid is in front of the line, or when the mouse
-    is on a cell's text and not close to the line."""
-    angle, distance = pick
-    origin, direction = ray
-    r = controller.renderer
-    hit = r.gridline_actors[line].line_trace_single_by_channel(
-        _vec(origin), _vec(origin + direction * (distance + 10.0)),
-        ECollisionChannel.ECC_Visibility)
-    actor = hit.actor if hit is not None else None
-    if actor is None or actor in r.gridline_metadata or actor in r.gridline_actors:
-        return True
-    if actor in r.cell_actors.values() or actor in r.empty_cubes.values():
-        return angle < TOLERANCE_ON_TEXT
-    return actor == pc.get_controlled_pawn()
 
 
 def _mouse_ray(pc):
@@ -208,10 +204,13 @@ class GridlineResizeController:
 
     def alive(self):
         lines = self.renderer.gridline_actors
-        return bool(lines) and _is_valid(lines[0])
+        return bool(lines) and _in_world(lines[0])
+
+    def any_actor(self):
+        return self.renderer.gridline_actors[0]
 
     def gridlines_changed(self):
-        """The lines were drawn again (moved, or replaced by new actors)."""
+        """The lines were drawn again (moved, or replaced by new instances)."""
         self._arrays = None
 
     def gridlines_removed(self):
@@ -234,10 +233,9 @@ class GridlineResizeController:
         if not index:
             return None
 
-        # What UE's origin rebasing moved the actors by since they were drawn
-        first = r.gridline_segments[0]
+        # What UE's origin rebasing moved the actor by since they were drawn
         starts = starts + (_arr(r.gridline_actors[0].get_actor_location())
-                           - (_arr(first['start']) + _arr(first['end'])) / 2)
+                           - _arr(r._gridline_drawn_at))
 
         # Closest points of the ray (origin + t d) and of each line (start + s u)
         w = starts - origin
@@ -260,6 +258,22 @@ class GridlineResizeController:
         k = int(rank.argmin())
         return float(rank[k]), index[k], (float(angle[k]), float(t[k]))
 
+    def reachable(self, pc, ray, line, pick):
+        """False when something solid is in front of the line, or when the
+        mouse is on a cell's text and not close to the line."""
+        angle, distance = pick
+        origin, direction = ray
+        r = self.renderer
+        hit = r.gridline_actors[0].line_trace_single_by_channel(
+            _vec(origin), _vec(origin + direction * (distance + 10.0)),
+            ECollisionChannel.ECC_Visibility)
+        actor = hit.actor if hit is not None else None
+        if actor is None or actor in r.gridline_actors:
+            return True
+        if actor in r.cell_actors.values() or actor in r.empty_cubes.values():
+            return angle < TOLERANCE_ON_TEXT
+        return actor == pc.get_controlled_pawn()
+
     def cursor(self, line):
         d = self.renderer.gridline_segments[line]['meta']['direction']
         if abs(d.z) > 0.5:
@@ -277,14 +291,8 @@ class GridlineResizeController:
             self._thicken(HOVER_THICKNESS)
 
     def _thicken(self, factor):
-        lines = self.renderer.gridline_actors
-        if self._hover is None or self._hover >= len(lines):
-            return
-        actor = lines[self._hover]
-        if _is_valid(actor):
-            scale = actor.get_actor_scale()
-            t = self.renderer.gridline_thickness * factor
-            actor.set_actor_scale(FVector(t, t, scale.z))
+        if self._hover is not None:
+            self.renderer.set_gridline_thickness(self._hover, factor)
 
     def cancel(self):
         self.dragging = False

@@ -10,4 +10,7 @@
 #include "C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Source/Text3D/Private/Part.cpp"
 #include "C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Source/Text3D/Private/Text3DActor.cpp"
 #include "C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Source/Text3D/Private/Text3DCharacterTransform.cpp"
+#include "C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Source/Text3D/Private/Text3DComponent.cpp"
+#include "C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Source/Text3D/Private/Text3DEngineSubsystem.cpp"
 #include "C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Source/Text3D/Private/Text3DPrivate.cpp"
+#include "C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Source/Text3D/Private/TextShaper.cpp"

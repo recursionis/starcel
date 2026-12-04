@@ -165,17 +165,17 @@ class KeyboardPanel(BasePanel):
         self.keys = []      # (legend, vk, legend_actor, u, v, w_px)
         s = self.key_px * S / K
         for r, row in enumerate(self.rows):
-            t = Table(shape=(len(row), 1))
+            t = Table(shape=(1, len(row)))
             for c, (legend, wu) in enumerate(row):
                 face = FACE.get(legend, legend.upper())
-                t[(c, 0)] = face
+                t[(0, c)] = face
             rend = UnrealTableRenderer(
                 world=ui.get_world(), cell_spacing=K, orientation_preset='wall_table',
                 text_mode='3d', enable_resize=False, auto_size=False, editable=False,
                 padding_y_pos=0.0, padding_y_neg=0.0, padding_z_pos=0.0, padding_z_neg=0.0)
             for c, (legend, wu) in enumerate(row):
-                rend.set_user_size(0, c, wu * K)
-            rend.set_user_size(1, 0, K)
+                rend.set_user_size(1, c, wu * K)
+            rend.set_user_size(0, 0, K)
             src = self.at(self.kb_u, self.kb_v + r * self.key_px)
             try:
                 rend.render_table(t, world_location=src, render_gridlines=False)
@@ -194,7 +194,7 @@ class KeyboardPanel(BasePanel):
             # legends: smaller than a key, nudged in from the cap's corner
             x_units = 0.0
             for c, (legend, wu) in enumerate(row):
-                a = cells.get((c, 0))
+                a = cells.get((0, c))
                 if a is not None:
                     ui.set_rel(a, FVector(0.0, x_units * K + K * 0.2, -K * 0.3),
                                rot(), FVector(0.42, 0.42, 0.42))

@@ -404,6 +404,29 @@ _TEST_Y_SPAN = {
     'test_text3d_click':    600,   # one BP_Cell text actor (~500 wide) + buffer
 }
 
+# Text3D label naming each test's Y band.  Placed at the start of the band,
+# raised above the test's own actors.  Kept here so Python holds references.
+_TEST_LABEL_Z = 2000
+_TEST_LABEL_SCALE = 2.0
+_TEST_LABELS = []
+
+
+def _spawn_test_label(fn_name, base_y):
+    """Spawn a Text3D reading *fn_name* over the test's band at *base_y*."""
+    try:
+        from ue_spawn import spawn_text3d
+        s = _TEST_LABEL_SCALE
+        actor = spawn_text3d(text=fn_name,
+                             location=FVector(0, base_y, _TEST_LABEL_Z),
+                             scale=FVector(s, s, s),
+                             generate_overlap_events=False,
+                             enable_collision=False)
+        if actor is not None:
+            _TEST_LABELS.append(actor)
+    except Exception as e:
+        _log_exception(f'{fn_name} label', e)
+
+
 _GOOGLE_DRIVE_EXE = r"C:\Users\nicho\Downloads\GoogleDriveSetup.exe"
 _BIG_BAD_JOHN_FLAC = r"C:\Users\nicho\Downloads\Big Bad John\Big Bad John.flac"
 _DUCK_GLB = os.path.join(
@@ -982,7 +1005,8 @@ def test_nd_table(base_y=0):
     renderers = []
     t0 = time.monotonic()
     try:
-        renderers = spawn_nd_table(location=FVector(0, base_y, 700))
+        renderers = spawn_nd_table(location=FVector(0, base_y, 700),
+                                   cube_cells=True)
     except Exception as e:
         _log_exception('nd_table', e)
     ok = bool(renderers) and all(r.cell_actors and r.gridline_actors
@@ -995,7 +1019,7 @@ def test_nd_table(base_y=0):
                          lo.y < hi2.y and lo2.y < hi.y and
                          lo.z < hi2.z and lo2.z < hi.z)
     n_cells = sum(len(r.cell_actors) for r in renderers)
-    n_lines = sum(len(r.gridline_actors) for r in renderers)
+    n_lines = sum(r.gridline_count for r in renderers)
     errors = []     # cells showing #ERROR
     for r in renderers:
         for idx in r._last_table.cells:
@@ -1043,11 +1067,11 @@ def test_nd_table_spread(base_y=0):
         pts = [(float(p[0]), float(p[1])) for _, p in copies]
         nearest = min(math.hypot(a[0] - b[0], a[1] - b[1])
                       for i, a in enumerate(pts) for b in pts[:i])
-        scale = 160.0 / nearest          # a cell is 114 x 80 UU
+        scale = 160.0 / nearest          # a (cube) cell is about 114 UU
         min_x, min_y = (min(p[k] for p in pts) for k in (0, 1))
         for (table, _), (x, y) in zip(copies, pts):
             try:
-                r = spawn_table(table, render_gridlines=False,
+                r = spawn_table(table, render_gridlines=False, cube_cells=True,
                                 location=FVector(0, left + (x - min_x) * scale,
                                                  300 + (y - min_y) * scale))
                 if not r.cell_actors:
@@ -1099,7 +1123,7 @@ def test_3d_table_resize(base_y=0):
             proxy = actor.get_py_proxy()
             if proxy is not None and proxy.renderer is not None:
                 n_cells = len(proxy.renderer.cell_actors)
-                n_lines = len(proxy.renderer.gridline_actors)
+                n_lines = proxy.renderer.gridline_count
                 extra = f'{n_cells} cells, {n_lines} gridlines (drag to resize row/col/layer)'
     except Exception:
         pass
@@ -1970,6 +1994,7 @@ def test_spawn_all(uobject=None, input_manager=None, tests=None):
 
     from ue_math.plot_color_controls import CONTROLS
     CONTROLS.clear()    # plots from an earlier run are gone
+    _TEST_LABELS.clear()
 
     results = {}
     timings = {}   # fn_name -> seconds (whole-fn wall time)
@@ -1983,6 +2008,7 @@ def test_spawn_all(uobject=None, input_manager=None, tests=None):
         layout[fn_name] = base_y
         span = _TEST_Y_SPAN.get(fn_name, 1000)
         _section(f'{fn_name}  (base_y={base_y}, span={span})')
+        _spawn_test_label(fn_name, base_y)
         t0 = time.monotonic()
         try:
             out = fn_call(base_y)
@@ -2056,7 +2082,34 @@ def test_spawn_all(uobject=None, input_manager=None, tests=None):
         sp = _TEST_Y_SPAN.get(name, 0)
         _log(f'  {secs:7.2f}s  {by:>7}  {sp:>5}  {name}{marker}')
 
+    _log_slowest(timings, results, errors)
+
     return results
+
+
+def _log_slowest(timings, results, errors=(), top=15):
+    """Log the test functions and the single spawns, slowest first, each
+    with its share of the total, to find what takes longest to load."""
+    total = sum(timings.values()) or 1e-9
+    _log('')
+    _log('Slowest test functions (whole fn wall time):')
+    _log(f'  {"elapsed":>8}  {"share":>6}  test')
+    _log(f'  {"-"*8}  {"-"*6}  {"-"*40}')
+    for name, secs in sorted(timings.items(), key=lambda kv: -kv[1]):
+        marker = '  (fn-level error)' if name in errors else ''
+        _log(f'  {secs:7.2f}s  {100 * secs / total:5.1f}%  {name}{marker}')
+
+    timed = [(n, r['elapsed']) for n, r in results.items()
+             if r.get('elapsed') is not None]
+    if not timed:
+        return
+    timed.sort(key=lambda kv: -kv[1])
+    _log('')
+    _log(f'Slowest single spawns (top {min(top, len(timed))} of {len(timed)}):')
+    _log(f'  {"elapsed":>8}  {"share":>6}  spawn')
+    _log(f'  {"-"*8}  {"-"*6}  {"-"*40}')
+    for name, secs in timed[:top]:
+        _log(f'  {secs:7.3f}s  {100 * secs / total:5.1f}%  {name}')
 
 
 def test_text3d_click(uobject=None, input_manager=None, location=None, base_y=0):

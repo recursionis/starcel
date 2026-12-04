@@ -451,6 +451,9 @@ class PyPawnDrone:
 
     def _on_scroll_up(self):
         """Ctrl: grow / Alt: camera closer / Shift: faster / none: zoom plot"""
+        import plot_scroll
+        if plot_scroll.table_wheel(+1):     # selecting a table's layers
+            return
         if self._is_typing():
             return
         if self.input.is_key_down("Ctrl"):
@@ -464,6 +467,9 @@ class PyPawnDrone:
 
     def _on_scroll_down(self):
         """Ctrl: shrink / Alt: camera farther / Shift: slower / none: zoom plot"""
+        import plot_scroll
+        if plot_scroll.table_wheel(-1):     # selecting a table's layers
+            return
         if self._is_typing():
             return
         if self.input.is_key_down("Ctrl"):

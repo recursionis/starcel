@@ -178,9 +178,9 @@ class HackerFileExplorer(FileExplorer):
         self._clear()
         self._results = results
         for c, chars in enumerate(self.COL_CHARS):
-            self.renderer.set_user_size(0, c + 1, chars * CHAR_UU)
+            self.renderer.set_user_size(1, c + 1, chars * CHAR_UU)
         for r in range(len(results) + 1):
-            self.renderer.set_user_size(1, r, ROW_UU)
+            self.renderer.set_user_size(0, r, ROW_UU)
         super()._render(results)      # table + _spawn_icon_column below
         if self.on_path:
             try:
@@ -198,12 +198,12 @@ class HackerFileExplorer(FileExplorer):
         src = self.location
         icons = []
         for ri, item in enumerate(results):
-            cell = cells.get((self.ICON_COL, ri + 1))
+            cell = cells.get((ri + 1, self.ICON_COL))
             if cell is None:
                 continue
             loc = cell.get_actor_location()
-            row_h = r.get_effective_size(1, ri + 1)
-            col_w = r.get_effective_size(0, self.ICON_COL)
+            row_h = r.get_effective_size(0, ri + 1)
+            col_w = r.get_effective_size(1, self.ICON_COL)
             size = max(6.0, min(row_h, col_w) * self.ICON_FILL)
             kind = 'up' if item.get('is_up') else ('folder' if item.get('is_folder') else 'file')
             center = FVector(loc.x - 2.0, loc.y + col_w / 2.0, loc.z - row_h / 2.0)
@@ -211,7 +211,7 @@ class HackerFileExplorer(FileExplorer):
                                strength=theme.GLOW_LINE * 0.5, collision=True)
             icons.append(sc.actor)
             self._row_targets.append((sc.actor, item.get('full_path'), item.get('is_folder')))
-            name_cell = cells.get((1, ri + 1))
+            name_cell = cells.get((ri + 1, 1))
             if name_cell is not None:
                 try:
                     name_cell.SetActorEnableCollision(True)

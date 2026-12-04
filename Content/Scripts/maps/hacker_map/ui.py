@@ -407,15 +407,16 @@ def adopt_actors(panel, actors, src_origin, u, v, scale, depth=None):
 
 def table_extent(renderer):
     """Natural (width, height) in UU of the last table the renderer drew."""
-    w = sum(renderer.cell_width_per_row.values()) or renderer.base_cell_spacing
-    h = sum(renderer.cell_height_per_column.values()) or renderer.base_cell_spacing
+    # wall_table: axis 0 (rows) runs down, axis 1 (columns) runs across
+    w = sum(renderer.cell_height_per_column.values()) or renderer.base_cell_spacing
+    h = sum(renderer.cell_width_per_row.values()) or renderer.base_cell_spacing
     return w, h
 
 
 def adopt_table(panel, renderer, table, u, v, w_px, h_px, glow=True):
     """Render *table* (nd_table.Table) with *renderer* and fit it into the
     panel rectangle (u, v, w_px, h_px). Cells are Text3D (BP_Cell) made to
-    glow green. Returns renderer.cell_actors ({(col, row): actor})."""
+    glow green. Returns renderer.cell_actors ({(row, col): actor})."""
     src = panel.at(u, v)
     try:
         renderer.render_table(table, world_location=src, render_gridlines=False)

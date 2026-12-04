@@ -12,6 +12,17 @@
 /** Set on glyph indices that belong to the fallback face instead of the font's own face */
 constexpr uint32 FallbackGlyphFlag = 0x80000000;
 
+/** Set on glyph indices to get a synthetic bold / italic version of the glyph (separate cached mesh) */
+constexpr uint32 BoldGlyphFlag = 0x40000000;
+constexpr uint32 ItalicGlyphFlag = 0x20000000;
+constexpr uint32 GlyphStyleFlags = BoldGlyphFlag | ItalicGlyphFlag;
+
+/** How much synthetic bold thickens a glyph, in 26.6 units at FontSize (FreeType's own choice: 1/24 em) */
+constexpr int32 BoldGlyphStrength = FontSize * 64 / 24;
+
+/** Synthetic italic slant as a 16.16 shear factor (about 12 degrees, same as FreeType's oblique) */
+constexpr int32 ItalicGlyphShear = 0x0366A;
+
 USTRUCT()
 struct FCachedFontMeshes
 {

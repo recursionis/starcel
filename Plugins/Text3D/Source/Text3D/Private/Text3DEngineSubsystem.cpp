@@ -14,6 +14,10 @@
 #include "ContourNode.h"
 #include "UObject/ConstructorHelpers.h"
 
+THIRD_PARTY_INCLUDES_START
+#include FT_OUTLINE_H
+THIRD_PARTY_INCLUDES_END
+
 
 FCachedFontMeshes::FCachedFontMeshes()
 {
@@ -298,6 +302,9 @@ TSharedContourNode FCachedFontData::GetGlyphContours(uint32 GlyphIndex)
 	//	return Glyphs[GlyphIndex];
 	//}
 
+	const uint32 StyleFlags = GlyphIndex & GlyphStyleFlags;
+	GlyphIndex &= ~GlyphStyleFlags;
+
 	FT_Face Face = FreeTypeFace;
 	if (GlyphIndex & FallbackGlyphFlag)
 	{
@@ -308,6 +315,28 @@ TSharedContourNode FCachedFontData::GetGlyphContours(uint32 GlyphIndex)
 	if (!Face || FT_Load_Glyph(Face, GlyphIndex, FT_LOAD_DEFAULT))
 	{
 		return nullptr;
+	}
+
+	if (StyleFlags && Face->glyph->format == FT_GLYPH_FORMAT_OUTLINE)
+	{
+		FT_Outline* const Outline = &Face->glyph->outline;
+		if (StyleFlags & ItalicGlyphFlag)
+		{
+			FT_Matrix Shear;
+			Shear.xx = 0x10000;
+			Shear.xy = ItalicGlyphShear;
+			Shear.yx = 0;
+			Shear.yy = 0x10000;
+			FT_Outline_Transform(Outline, &Shear);
+		}
+
+		if (StyleFlags & BoldGlyphFlag)
+		{
+			// Emboldening grows the outline on both sides; shift it right so the left
+			// edge stays put and the extra width goes into the (widened) advance
+			FT_Outline_EmboldenXY(Outline, BoldGlyphStrength, BoldGlyphStrength);
+			FT_Outline_Translate(Outline, BoldGlyphStrength / 2, 0);
+		}
 	}
 
 	FGlyphLoader GlyphLoader(Face->glyph);

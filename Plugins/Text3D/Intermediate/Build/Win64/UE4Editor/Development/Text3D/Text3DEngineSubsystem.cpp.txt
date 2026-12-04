@@ -76,3 +76,4 @@ C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Source\Text3D\Pr
 C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Source\Text3D\Private\Util.h
 C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Source\Text3D\Public\Mesh.h
 C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Source\Text3D\Private\GlyphLoader.h
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\FreeType2\FreeType2-2.10.0\include\freetype/ftoutln.h

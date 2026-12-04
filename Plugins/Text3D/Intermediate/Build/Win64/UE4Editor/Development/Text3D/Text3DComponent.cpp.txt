@@ -80,6 +80,7 @@ C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\Core\Public\UObject/Ed
 C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4Editor\Inc\MeshDescription\MeshDescription.generated.h
 C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\StaticMeshDescription\Public\StaticMeshAttributes.h
 C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\MeshDescription\Public\MeshAttributes.h
+C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Source\Text3D\Private\GlyphLoader.h
 C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Source\Text3D\Private\ContourList.h
 C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Source\Text3D\Private\Contour.h
 C:\Users\Nick\Documents\Unreal Projects\Starcel9\Plugins\Text3D\Source\Text3D\Private\Data.h

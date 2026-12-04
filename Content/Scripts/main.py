@@ -45,7 +45,7 @@ class Main:
     # this is called on game start
     def begin_play(self):
         ue.log('Begin Play on Main class')
-        change_background("sky")  # BP_SkySphere with the sun (time-of-day sun position)
+        change_background("white")  # BP_SkySphere with the sun (time-of-day sun position)
         ue.log('Running startup')
         startup()
 
@@ -91,6 +91,13 @@ class Main:
             self.input.bind_press("L", self._unless_typing(self.head_tracking.toggle))
             # T: toggle window transparency (standalone / packaged only).
             self.input.bind_press("T", self._unless_typing(toggle_window_transparency))
+            # C: next camera of the camera settings table (camera_settings()
+            # in a cell shows it). Loads the saved table.
+            try:
+                import camera_settings
+                camera_settings.install(self.input, self._unless_typing)
+            except Exception as e:
+                ue.log_warning(f"camera settings not loaded: {e}")
 
         if is_dedicated_server: # WARNING, Only Client -> Server sending of Multi-GB strings currently implemented
             ue.log("BeginPlay on DEDICATED SERVER")

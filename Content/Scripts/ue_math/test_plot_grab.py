@@ -138,6 +138,20 @@ class Plot:
 
 class Dragging(unittest.TestCase):
 
+    def setUp(self):
+        Grab.turns = True               # these are about turning
+
+    def tearDown(self):
+        Grab.turns = False
+
+    def test_plots_do_not_turn_by_default(self):
+        Grab.turns = False
+        p, g = Plot(), Grab()
+        g.update([p], *ray(100, 0), FWD, True)
+        g.update([p], *ray(60, 0), FWD, True)
+        self.assertIsNone(g.held)
+        np.testing.assert_array_equal(p.rotation, quat.IDENTITY)
+
     def test_drag(self):
         p, g = Plot(), Grab()
         g.update([p], *ray(100, 0), FWD, False)

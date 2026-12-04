@@ -103,6 +103,11 @@ class PyActorText3D:
     # Caret state (caret==anchor means no selection, anchor!=caret = range).
     _string_idx = 0
     _anchor = 0
+    # Ctrl+B/I/U with no selection: style for the next typed characters,
+    # as (actor, caret index, style flags).  Only used while the caret is
+    # still at that index in that actor.
+    _pending_style = None
+    _style_api_warned = False
     # Pool of translucent boxes used to render multi-segment selection
     # highlights — grown lazily, hidden between uses.
     _highlight_actors = []
@@ -126,6 +131,10 @@ class PyActorText3D:
     _dispatched_down = set()
     # Rising-edge tracker for the LMB poll (replaces input_manager).
     _prev_lbutton_down = False
+    _prev_rbutton_down = False      # RMB edge: the table right-click menu
+    # False until the first LMB poll: the "pressed since last call" bit
+    # read then may be left over from long before, so it is ignored once.
+    _lbutton_polled = False
     # Mouse selection state: actor being drag-selected (LMB held after a
     # click on it), per-line caret Z cached for the drag, the word range a
     # double-click-drag grows from, and double/triple-click tracking.
@@ -1537,6 +1546,86 @@ class PyActorText3D:
         if (idx, anchor) != (cls._string_idx, cls._anchor):
             cls._apply_caret(actor, text, idx, anchor)
 
+    # ---- Character styles (bold / italic / underline) ----
+    #
+    # Text3DComponent keeps one style bitmask per character of Text
+    # (CharacterStyles, indexed like Python strings).  It doesn't follow
+    # Text edits by itself, so every mutation below shifts it first with
+    # InsertCharacterStyles / RemoveCharacterStyles (these don't rebuild;
+    # setting Text afterwards does).
+
+    STYLE_BOLD = 1
+    STYLE_ITALIC = 2
+    STYLE_UNDERLINE = 4
+
+    @classmethod
+    def _style_call(cls, t3d, name, *args):
+        """Call a Text3D style UFUNCTION; None if the plugin predates them."""
+        try:
+            return getattr(t3d, name)(*args)
+        except Exception as e:
+            if not cls._style_api_warned:
+                cls._style_api_warned = True
+                ue.log_warning(
+                    f'PyActorText3D: Text3D style call {name} failed ({e}); '
+                    'rebuild the Text3D plugin for bold/italic/underline')
+            return None
+
+    @classmethod
+    def _style_at(cls, t3d, idx):
+        return int(cls._style_call(t3d, 'GetCharacterStyle', idx) or 0)
+
+    @classmethod
+    def _typing_style(cls, actor, t3d, text, idx):
+        """Style for a character typed at idx: a pending Ctrl+B/I/U toggle,
+        else the character before it (or after it, at the very start)."""
+        p = cls._pending_style
+        if p is not None and p[0] is actor and p[1] == idx:
+            return p[2]
+        if idx > 0:
+            return cls._style_at(t3d, idx - 1)
+        if text:
+            return cls._style_at(t3d, 0)
+        return 0
+
+    @classmethod
+    def _toggle_style(cls, flag):
+        """Ctrl+B / Ctrl+I / Ctrl+U.  With a selection, turn the style on for
+        all of it, or off if all of it already has it.  Without one, toggle
+        it for the next characters typed at the caret."""
+        actor = cls._get_focused()
+        if actor is None:
+            return
+        try:
+            t3d = actor.get_actor_component(cls.TEXT_COMPONENT_NAME)
+        except Exception:
+            return
+        if t3d is None:
+            return
+        try:
+            text = str(t3d.Text or '')
+        except Exception:
+            return
+
+        if not cls._has_sel():
+            idx = max(0, min(cls._string_idx, len(text)))
+            style = cls._typing_style(actor, t3d, text, idx)
+            cls._pending_style = (actor, idx, style ^ flag)
+            return
+
+        start, end = cls._sel_range()
+        end = min(end, len(text))
+        if end <= start:
+            return
+        has_all = cls._style_call(t3d, 'HasCharacterStyle', start, end - start, flag)
+        if has_all is None:
+            return
+        cls._style_call(t3d, 'SetCharacterStyle', start, end - start, flag, not has_all)
+        # Bold changes glyph widths: re-place caret and highlight
+        cls.show_cursor_at(actor, cls._string_idx_to_glyph(text, cls._string_idx),
+                           string_idx=cls._string_idx, text=text)
+        cls._update_highlight()
+
     # ---- Text mutation ----
 
     @classmethod
@@ -1559,10 +1648,15 @@ class PyActorText3D:
 
         if cls._has_sel():
             start, end = cls._sel_range()
+            # Typing over a selection keeps the selection's first style
+            replaced_style = cls._style_at(t3d, start)
+            cls._style_call(t3d, 'RemoveCharacterStyles', start, end - start)
             text = text[:start] + text[end:]
             idx = start
             cls._string_idx = idx
             cls._anchor = idx
+            if ch != '\b':
+                cls._pending_style = (actor, idx, replaced_style)
             if ch == '\b':
                 # Selection-backspace just deletes the selection.
                 try:
@@ -1580,11 +1674,16 @@ class PyActorText3D:
         if ch == '\b':
             if idx == 0:
                 return
+            cls._style_call(t3d, 'RemoveCharacterStyles', idx - 1, 1)
             text = text[:idx - 1] + text[idx:]
             idx -= 1
         else:
+            style = cls._typing_style(actor, t3d, text, idx)
+            cls._style_call(t3d, 'InsertCharacterStyles', idx, 1, style)
             text = text[:idx] + ch + text[idx:]
             idx += 1
+            if cls._pending_style is not None:
+                cls._pending_style = (actor, idx, style)
 
         try:
             t3d.Text = text
@@ -1809,6 +1908,7 @@ class PyActorText3D:
             return False
         start, end = cls._sel_range()
         new_text = text[:start] + text[end:]
+        cls._style_call(t3d, 'RemoveCharacterStyles', start, end - start)
         try:
             t3d.Text = new_text
         except Exception as e:
@@ -1911,6 +2011,7 @@ class PyActorText3D:
         if idx >= len(text):
             return
         new_text = text[:idx] + text[idx + 1:]
+        cls._style_call(t3d, 'RemoveCharacterStyles', idx, 1)
         try:
             t3d.Text = new_text
         except Exception:
@@ -2025,6 +2126,7 @@ class PyActorText3D:
         idx = cls._string_idx
         placeholder = ' ' * n_spaces
         new_text = text[:idx] + placeholder + text[idx:]
+        cls._style_call(t3d, 'InsertCharacterStyles', idx, n_spaces, 0)
         try:
             t3d.Text = new_text
         except Exception as e:
@@ -2075,13 +2177,50 @@ class PyActorText3D:
     def _on_vk_rise(cls, vk):
         """Rising-edge handler.  Dispatches shortcuts, then falls through to
         ToUnicode for ordinary character entry (notepad's WM_CHAR semantics)."""
-        if cls._get_focused() is None:
+        sheet = cls._sheet()
+        if cls._get_focused() is None and sheet is None:
             return
 
         ctrl = cls._ctrl_down()
         shift = cls._shift_held()
         alt = cls._alt_down()
         win = cls._win_down()
+
+        # Alt+Tab leaves Unreal: drop the keyboard (text focus and any cell
+        # selection), like Esc.  Raw Input is INPUTSINK, so otherwise keys
+        # typed in the next window would still land here.
+        if vk == 0x09 and alt and not ctrl:
+            if cls._get_focused() is not None:
+                cls._unfocus()
+            if sheet is not None:
+                try:
+                    sheet.deactivate()
+                except Exception as e:
+                    ue.log_warning(f'PyActorText3D: cell selection not dropped: {e!r}')
+            return
+
+        # A table's cell selection (sheet_selection) has the keyboard while
+        # no text is typed in: arrows move it, typing replaces the cell.
+        if cls._get_focused() is None:
+            try:
+                if win or sheet.on_key(vk, ctrl, shift, alt):
+                    return
+                if alt and not ctrl:
+                    text = VK_TO_LAYER_LETTER.get(vk, '')
+                else:
+                    text = '' if ctrl and not alt else cls._vk_text(vk)
+                if text and sheet.begin_typing():
+                    for c in text:
+                        cls._handle_typed_char(c)
+            except Exception as e:
+                ue.log_warning(f'PyActorText3D: cell selection key failed: {e!r}')
+            return
+        if sheet is not None:
+            try:
+                if sheet.on_edit_key(vk, ctrl, shift, alt):
+                    return
+            except Exception as e:
+                ue.log_warning(f'PyActorText3D: cell selection key failed: {e!r}')
 
         # Alt+letter types the layer letter: Alt+A -> 𝒜 (see nd_table.layer_letters).
         if alt and not ctrl and not win and vk in VK_TO_LAYER_LETTER:
@@ -2114,6 +2253,12 @@ class PyActorText3D:
                 return
             if vk == 0x09:    # Tab
                 cls._cycle_focus(-1 if shift else +1); return
+            if vk == 0x42:    # B  — bold
+                cls._toggle_style(cls.STYLE_BOLD); return
+            if vk == 0x49:    # I  — italic
+                cls._toggle_style(cls.STYLE_ITALIC); return
+            if vk == 0x55:    # U  — underline
+                cls._toggle_style(cls.STYLE_UNDERLINE); return
             actor = cls._get_focused()
             t3d = actor.get_actor_component(cls.TEXT_COMPONENT_NAME) if actor else None
             text = str(t3d.Text or '') if t3d else ''
@@ -2178,6 +2323,12 @@ class PyActorText3D:
         # Suppress Ctrl+letter producing control chars (e.g. Ctrl+B → 0x02).
         if ctrl:
             return
+        for c in cls._vk_text(vk):
+            cls._handle_typed_char(c)
+
+    @classmethod
+    def _vk_text(cls, vk):
+        """The printable characters key *vk* types now (ToUnicode)."""
         try:
             kb_state = cls._build_kb_state()
             scan_code = cls._user32.MapVirtualKeyW(vk, 0)
@@ -2185,11 +2336,20 @@ class PyActorText3D:
             result = cls._user32.ToUnicode(
                 vk, scan_code, kb_state, outbuf, len(outbuf), 0)
         except Exception:
-            return
-        if result > 0:
-            for c in outbuf.value[:result]:
-                if c and ord(c) >= 0x20:
-                    cls._handle_typed_char(c)
+            return ''
+        if result <= 0:
+            return ''
+        return ''.join(c for c in outbuf.value[:result] if c and ord(c) >= 0x20)
+
+    @classmethod
+    def _sheet(cls):
+        """The table cell selection that has the keyboard, or None."""
+        module = sys.modules.get('ue_math.nd_table.sheet_selection')
+        return module.active() if module is not None else None
+
+    @classmethod
+    def _keys_wanted(cls):
+        return cls._get_focused() is not None or cls._sheet() is not None
 
     # Numpad scan codes (no E0 prefix) -> VK when NumLock is on.  Raw Input
     # may report the navigation VK (Home/Up/...) for these; ToUnicode needs
@@ -2207,7 +2367,7 @@ class PyActorText3D:
         if not cls._WIN32_TYPING_OK:
             return
         try:
-            for vk in range(256):
+            for vk in range(2, 256):   # not LMB: see _poll_mouse_click
                 if cls._user32.GetAsyncKeyState(vk) & 0x8000:
                     cls._prev_vk_down[vk] = 1
         except Exception:
@@ -2224,7 +2384,7 @@ class PyActorText3D:
             if not ev.down:
                 cls._dispatched_down.discard(vk)
                 continue
-            if cls._get_focused() is None:   # re-checked: Esc unfocuses
+            if not cls._keys_wanted():   # re-checked: Esc unfocuses
                 continue
             if ev.repeat:
                 # Auto-repeat only keys whose first press went to a cell,
@@ -2262,10 +2422,11 @@ class PyActorText3D:
                            'falling back to per-frame key polling')
             cls._raw_kb = None
         curr = bytearray(256)
-        for vk in range(256):
+        for vk in range(2, 256):   # not LMB: reading it clears the
+            # pressed-since-last-call bit _poll_mouse_click relies on
             if cls._user32.GetAsyncKeyState(vk) & 0x8000:
                 curr[vk] = 1
-        if cls._get_focused() is not None:
+        if cls._keys_wanted():
             for vk in range(256):
                 if curr[vk] and not cls._prev_vk_down[vk]:
                     cls._on_vk_rise(vk)
@@ -2424,17 +2585,37 @@ class PyActorText3D:
         if not cls._WIN32_TYPING_OK:
             return
         # VK_LBUTTON = 0x01 — system-wide mouse state, doesn't need foreground.
-        down = bool(cls._user32.GetAsyncKeyState(0x01) & 0x8000)
+        state = cls._user32.GetAsyncKeyState(0x01)
+        down = bool(state & 0x8000)
+        # Low bit: pressed since the last call.  Down-now-but-up-last-poll
+        # alone misses a press whose release fell between two polls — e.g.
+        # the second click of a double-click during the hitch the first
+        # click's redraw causes — so the double-click never registered.
+        pressed = bool(state & 0x0001) and cls._lbutton_polled
+        cls._lbutton_polled = True
         prev = cls._prev_lbutton_down
         cls._prev_lbutton_down = down
 
+        if pressed or (down and not prev):
+            if prev:
+                cls._mouse_released()       # its release fell between polls
+            cls._mouse_pressed()
+            if not down:
+                cls._mouse_released()       # a whole click between polls
+            return
         if not down:
-            cls._drag_actor = None
-            cls._drag_rows = None
-            cls._drag_word = None
+            cls._mouse_released()
             return
 
+        sheets = sys.modules.get('ue_math.nd_table.sheet_selection')
         if prev:
+            # Dragging over table cells: select them
+            if sheets is not None and sheets.dragging():
+                try:
+                    sheets.drag()
+                except Exception as e:
+                    ue.log_warning(f'PyActorText3D: cell selection drag: {e!r}')
+                return
             # Held: drag-select while the mouse stays over the clicked text.
             actor = cls._drag_actor
             if actor is None or not cls._actor_alive(actor):
@@ -2451,6 +2632,19 @@ class PyActorText3D:
                 cls._drag_to(actor, hit)
             return
 
+    @classmethod
+    def _mouse_released(cls):
+        """LMB released: end any drag."""
+        cls._drag_actor = None
+        cls._drag_rows = None
+        cls._drag_word = None
+        sheets = sys.modules.get('ue_math.nd_table.sheet_selection')
+        if sheets is not None:
+            sheets.mouse_up()
+
+    @classmethod
+    def _mouse_pressed(cls):
+        """LMB pressed: click on a table cell or a text, or off them."""
         # Dragging a table's gridline isn't a click on the text behind it.
         table_resize = sys.modules.get('ue_math.nd_table.resize_controller')
         if table_resize is not None and table_resize.mouse_on_gridline():
@@ -2459,6 +2653,18 @@ class PyActorText3D:
             return
 
         hit = cls._trace_under_cursor()
+
+        # A click on a table cell selects it, like a spreadsheet (double-
+        # click edits it); see ue_math.nd_table.sheet_selection.
+        if cls._watched_renderer:
+            try:
+                from ue_math.nd_table import sheet_selection
+                if sheet_selection.mouse_down(hit):
+                    cls._click_count = 0
+                    return
+            except Exception as e:
+                ue.log_warning(f'PyActorText3D: cell selection click: {e!r}')
+
         hit_actor = hit.actor if hit is not None else None
         matched = None
         if hit_actor is not None:
@@ -2528,3 +2734,43 @@ class PyActorText3D:
         """The tick attached to PyActorGlobalClick by _ensure_global_typing."""
         cls._poll_keyboard()
         cls._poll_mouse_click()
+        cls._poll_right_click()
+
+    @classmethod
+    def _poll_right_click(cls):
+        """RMB on a table cell: its right-click menu (see
+        ue_math.nd_table.context_menu), which opens a couple of ticks later
+        so the selection is drawn first."""
+        if not cls._WIN32_TYPING_OK:
+            return
+        menu = sys.modules.get('ue_math.nd_table.context_menu')
+        if menu is not None:
+            try:
+                if menu.tick():
+                    cls._forget_input()     # the clicks and keys of the menu
+                    return
+            except Exception as e:
+                ue.log_warning(f'PyActorText3D: table menu: {e!r}')
+        # VK_RBUTTON = 0x02; the 0x8000 edge only (the key poll reads it too)
+        down = bool(cls._user32.GetAsyncKeyState(0x02) & 0x8000)
+        prev = cls._prev_rbutton_down
+        cls._prev_rbutton_down = down
+        if not down or prev or not cls._watched_renderer:
+            return
+        try:
+            from ue_math.nd_table import sheet_selection
+            sheet_selection.right_click(cls._trace_under_cursor())
+        except Exception as e:
+            ue.log_warning(f'PyActorText3D: table right click: {e!r}')
+
+    @classmethod
+    def _forget_input(cls):
+        """Ignore mouse and keys used while a modal popup (the table menu)
+        had them."""
+        try:
+            state = cls._user32.GetAsyncKeyState(0x01)  # clears "pressed since"
+            cls._prev_lbutton_down = bool(state & 0x8000)
+            cls._prev_rbutton_down = bool(cls._user32.GetAsyncKeyState(0x02) & 0x8000)
+        except Exception:
+            pass
+        cls._mark_held_keys_seen()

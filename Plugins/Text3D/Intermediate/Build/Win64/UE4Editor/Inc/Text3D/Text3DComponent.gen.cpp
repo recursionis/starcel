@@ -144,6 +144,61 @@ void EmptyLinkFunctionForGeneratedCodeText3DComponent() {}
 		}
 		return ReturnEnum;
 	}
+	DEFINE_FUNCTION(UText3DComponent::execClearCharacterStyles)
+	{
+		P_FINISH;
+		P_NATIVE_BEGIN;
+		P_THIS->ClearCharacterStyles();
+		P_NATIVE_END;
+	}
+	DEFINE_FUNCTION(UText3DComponent::execRemoveCharacterStyles)
+	{
+		P_GET_PROPERTY(FIntProperty,Z_Param_Index);
+		P_GET_PROPERTY(FIntProperty,Z_Param_Count);
+		P_FINISH;
+		P_NATIVE_BEGIN;
+		P_THIS->RemoveCharacterStyles(Z_Param_Index,Z_Param_Count);
+		P_NATIVE_END;
+	}
+	DEFINE_FUNCTION(UText3DComponent::execInsertCharacterStyles)
+	{
+		P_GET_PROPERTY(FIntProperty,Z_Param_Index);
+		P_GET_PROPERTY(FIntProperty,Z_Param_Count);
+		P_GET_PROPERTY(FIntProperty,Z_Param_StyleFlags);
+		P_FINISH;
+		P_NATIVE_BEGIN;
+		P_THIS->InsertCharacterStyles(Z_Param_Index,Z_Param_Count,Z_Param_StyleFlags);
+		P_NATIVE_END;
+	}
+	DEFINE_FUNCTION(UText3DComponent::execHasCharacterStyle)
+	{
+		P_GET_PROPERTY(FIntProperty,Z_Param_Start);
+		P_GET_PROPERTY(FIntProperty,Z_Param_Count);
+		P_GET_PROPERTY(FIntProperty,Z_Param_StyleFlags);
+		P_FINISH;
+		P_NATIVE_BEGIN;
+		*(bool*)Z_Param__Result=P_THIS->HasCharacterStyle(Z_Param_Start,Z_Param_Count,Z_Param_StyleFlags);
+		P_NATIVE_END;
+	}
+	DEFINE_FUNCTION(UText3DComponent::execGetCharacterStyle)
+	{
+		P_GET_PROPERTY(FIntProperty,Z_Param_Index);
+		P_FINISH;
+		P_NATIVE_BEGIN;
+		*(int32*)Z_Param__Result=P_THIS->GetCharacterStyle(Z_Param_Index);
+		P_NATIVE_END;
+	}
+	DEFINE_FUNCTION(UText3DComponent::execSetCharacterStyle)
+	{
+		P_GET_PROPERTY(FIntProperty,Z_Param_Start);
+		P_GET_PROPERTY(FIntProperty,Z_Param_Count);
+		P_GET_PROPERTY(FIntProperty,Z_Param_StyleFlags);
+		P_GET_UBOOL(Z_Param_bEnable);
+		P_FINISH;
+		P_NATIVE_BEGIN;
+		P_THIS->SetCharacterStyle(Z_Param_Start,Z_Param_Count,Z_Param_StyleFlags,Z_Param_bEnable);
+		P_NATIVE_END;
+	}
 	DEFINE_FUNCTION(UText3DComponent::execSetFreeze)
 	{
 		P_GET_UBOOL(Z_Param_bFreeze);
@@ -324,11 +379,17 @@ void EmptyLinkFunctionForGeneratedCodeText3DComponent() {}
 	{
 		UClass* Class = UText3DComponent::StaticClass();
 		static const FNameNativePtrPair Funcs[] = {
+			{ "ClearCharacterStyles", &UText3DComponent::execClearCharacterStyles },
+			{ "GetCharacterStyle", &UText3DComponent::execGetCharacterStyle },
+			{ "HasCharacterStyle", &UText3DComponent::execHasCharacterStyle },
+			{ "InsertCharacterStyles", &UText3DComponent::execInsertCharacterStyles },
+			{ "RemoveCharacterStyles", &UText3DComponent::execRemoveCharacterStyles },
 			{ "SetBackMaterial", &UText3DComponent::execSetBackMaterial },
 			{ "SetBevel", &UText3DComponent::execSetBevel },
 			{ "SetBevelMaterial", &UText3DComponent::execSetBevelMaterial },
 			{ "SetBevelSegments", &UText3DComponent::execSetBevelSegments },
 			{ "SetBevelType", &UText3DComponent::execSetBevelType },
+			{ "SetCharacterStyle", &UText3DComponent::execSetCharacterStyle },
 			{ "SetExtrude", &UText3DComponent::execSetExtrude },
 			{ "SetExtrudeMaterial", &UText3DComponent::execSetExtrudeMaterial },
 			{ "SetFont", &UText3DComponent::execSetFont },
@@ -348,6 +409,276 @@ void EmptyLinkFunctionForGeneratedCodeText3DComponent() {}
 			{ "SetWordSpacing", &UText3DComponent::execSetWordSpacing },
 		};
 		FNativeFunctionRegistrar::RegisterFunctions(Class, Funcs, UE_ARRAY_COUNT(Funcs));
+	}
+	struct Z_Construct_UFunction_UText3DComponent_ClearCharacterStyles_Statics
+	{
+#if WITH_METADATA
+		static const UE4CodeGen_Private::FMetaDataPairParam Function_MetaDataParams[];
+#endif
+		static const UE4CodeGen_Private::FFunctionParams FuncParams;
+	};
+#if WITH_METADATA
+	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UFunction_UText3DComponent_ClearCharacterStyles_Statics::Function_MetaDataParams[] = {
+		{ "Category", "Rendering|Components|Text3D|Style" },
+		{ "Comment", "/** Remove all character styles and rebuild */" },
+		{ "ModuleRelativePath", "Public/Text3DComponent.h" },
+		{ "ToolTip", "Remove all character styles and rebuild" },
+	};
+#endif
+	const UE4CodeGen_Private::FFunctionParams Z_Construct_UFunction_UText3DComponent_ClearCharacterStyles_Statics::FuncParams = { (UObject*(*)())Z_Construct_UClass_UText3DComponent, nullptr, "ClearCharacterStyles", nullptr, nullptr, 0, nullptr, 0, RF_Public|RF_Transient|RF_MarkAsNative, (EFunctionFlags)0x04020401, 0, 0, METADATA_PARAMS(Z_Construct_UFunction_UText3DComponent_ClearCharacterStyles_Statics::Function_MetaDataParams, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_ClearCharacterStyles_Statics::Function_MetaDataParams)) };
+	UFunction* Z_Construct_UFunction_UText3DComponent_ClearCharacterStyles()
+	{
+		static UFunction* ReturnFunction = nullptr;
+		if (!ReturnFunction)
+		{
+			UE4CodeGen_Private::ConstructUFunction(ReturnFunction, Z_Construct_UFunction_UText3DComponent_ClearCharacterStyles_Statics::FuncParams);
+		}
+		return ReturnFunction;
+	}
+	struct Z_Construct_UFunction_UText3DComponent_GetCharacterStyle_Statics
+	{
+		struct Text3DComponent_eventGetCharacterStyle_Parms
+		{
+			int32 Index;
+			int32 ReturnValue;
+		};
+#if WITH_METADATA
+		static const UE4CodeGen_Private::FMetaDataPairParam NewProp_Index_MetaData[];
+#endif
+		static const UE4CodeGen_Private::FIntPropertyParams NewProp_Index;
+		static const UE4CodeGen_Private::FIntPropertyParams NewProp_ReturnValue;
+		static const UE4CodeGen_Private::FPropertyParamsBase* const PropPointers[];
+#if WITH_METADATA
+		static const UE4CodeGen_Private::FMetaDataPairParam Function_MetaDataParams[];
+#endif
+		static const UE4CodeGen_Private::FFunctionParams FuncParams;
+	};
+#if WITH_METADATA
+	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UFunction_UText3DComponent_GetCharacterStyle_Statics::NewProp_Index_MetaData[] = {
+		{ "NativeConst", "" },
+	};
+#endif
+	const UE4CodeGen_Private::FIntPropertyParams Z_Construct_UFunction_UText3DComponent_GetCharacterStyle_Statics::NewProp_Index = { "Index", nullptr, (EPropertyFlags)0x0010000000000082, UE4CodeGen_Private::EPropertyGenFlags::Int, RF_Public|RF_Transient|RF_MarkAsNative, 1, STRUCT_OFFSET(Text3DComponent_eventGetCharacterStyle_Parms, Index), METADATA_PARAMS(Z_Construct_UFunction_UText3DComponent_GetCharacterStyle_Statics::NewProp_Index_MetaData, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_GetCharacterStyle_Statics::NewProp_Index_MetaData)) };
+	const UE4CodeGen_Private::FIntPropertyParams Z_Construct_UFunction_UText3DComponent_GetCharacterStyle_Statics::NewProp_ReturnValue = { "ReturnValue", nullptr, (EPropertyFlags)0x0010000000000580, UE4CodeGen_Private::EPropertyGenFlags::Int, RF_Public|RF_Transient|RF_MarkAsNative, 1, STRUCT_OFFSET(Text3DComponent_eventGetCharacterStyle_Parms, ReturnValue), METADATA_PARAMS(nullptr, 0) };
+	const UE4CodeGen_Private::FPropertyParamsBase* const Z_Construct_UFunction_UText3DComponent_GetCharacterStyle_Statics::PropPointers[] = {
+		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UFunction_UText3DComponent_GetCharacterStyle_Statics::NewProp_Index,
+		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UFunction_UText3DComponent_GetCharacterStyle_Statics::NewProp_ReturnValue,
+	};
+#if WITH_METADATA
+	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UFunction_UText3DComponent_GetCharacterStyle_Statics::Function_MetaDataParams[] = {
+		{ "Category", "Rendering|Components|Text3D|Style" },
+		{ "Comment", "/** Style flags of one character (0 if it has none) */" },
+		{ "ModuleRelativePath", "Public/Text3DComponent.h" },
+		{ "ToolTip", "Style flags of one character (0 if it has none)" },
+	};
+#endif
+	const UE4CodeGen_Private::FFunctionParams Z_Construct_UFunction_UText3DComponent_GetCharacterStyle_Statics::FuncParams = { (UObject*(*)())Z_Construct_UClass_UText3DComponent, nullptr, "GetCharacterStyle", nullptr, nullptr, sizeof(Text3DComponent_eventGetCharacterStyle_Parms), Z_Construct_UFunction_UText3DComponent_GetCharacterStyle_Statics::PropPointers, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_GetCharacterStyle_Statics::PropPointers), RF_Public|RF_Transient|RF_MarkAsNative, (EFunctionFlags)0x54020401, 0, 0, METADATA_PARAMS(Z_Construct_UFunction_UText3DComponent_GetCharacterStyle_Statics::Function_MetaDataParams, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_GetCharacterStyle_Statics::Function_MetaDataParams)) };
+	UFunction* Z_Construct_UFunction_UText3DComponent_GetCharacterStyle()
+	{
+		static UFunction* ReturnFunction = nullptr;
+		if (!ReturnFunction)
+		{
+			UE4CodeGen_Private::ConstructUFunction(ReturnFunction, Z_Construct_UFunction_UText3DComponent_GetCharacterStyle_Statics::FuncParams);
+		}
+		return ReturnFunction;
+	}
+	struct Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics
+	{
+		struct Text3DComponent_eventHasCharacterStyle_Parms
+		{
+			int32 Start;
+			int32 Count;
+			int32 StyleFlags;
+			bool ReturnValue;
+		};
+#if WITH_METADATA
+		static const UE4CodeGen_Private::FMetaDataPairParam NewProp_Start_MetaData[];
+#endif
+		static const UE4CodeGen_Private::FIntPropertyParams NewProp_Start;
+#if WITH_METADATA
+		static const UE4CodeGen_Private::FMetaDataPairParam NewProp_Count_MetaData[];
+#endif
+		static const UE4CodeGen_Private::FIntPropertyParams NewProp_Count;
+#if WITH_METADATA
+		static const UE4CodeGen_Private::FMetaDataPairParam NewProp_StyleFlags_MetaData[];
+#endif
+		static const UE4CodeGen_Private::FIntPropertyParams NewProp_StyleFlags;
+		static void NewProp_ReturnValue_SetBit(void* Obj);
+		static const UE4CodeGen_Private::FBoolPropertyParams NewProp_ReturnValue;
+		static const UE4CodeGen_Private::FPropertyParamsBase* const PropPointers[];
+#if WITH_METADATA
+		static const UE4CodeGen_Private::FMetaDataPairParam Function_MetaDataParams[];
+#endif
+		static const UE4CodeGen_Private::FFunctionParams FuncParams;
+	};
+#if WITH_METADATA
+	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::NewProp_Start_MetaData[] = {
+		{ "NativeConst", "" },
+	};
+#endif
+	const UE4CodeGen_Private::FIntPropertyParams Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::NewProp_Start = { "Start", nullptr, (EPropertyFlags)0x0010000000000082, UE4CodeGen_Private::EPropertyGenFlags::Int, RF_Public|RF_Transient|RF_MarkAsNative, 1, STRUCT_OFFSET(Text3DComponent_eventHasCharacterStyle_Parms, Start), METADATA_PARAMS(Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::NewProp_Start_MetaData, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::NewProp_Start_MetaData)) };
+#if WITH_METADATA
+	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::NewProp_Count_MetaData[] = {
+		{ "NativeConst", "" },
+	};
+#endif
+	const UE4CodeGen_Private::FIntPropertyParams Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::NewProp_Count = { "Count", nullptr, (EPropertyFlags)0x0010000000000082, UE4CodeGen_Private::EPropertyGenFlags::Int, RF_Public|RF_Transient|RF_MarkAsNative, 1, STRUCT_OFFSET(Text3DComponent_eventHasCharacterStyle_Parms, Count), METADATA_PARAMS(Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::NewProp_Count_MetaData, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::NewProp_Count_MetaData)) };
+#if WITH_METADATA
+	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::NewProp_StyleFlags_MetaData[] = {
+		{ "NativeConst", "" },
+	};
+#endif
+	const UE4CodeGen_Private::FIntPropertyParams Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::NewProp_StyleFlags = { "StyleFlags", nullptr, (EPropertyFlags)0x0010000000000082, UE4CodeGen_Private::EPropertyGenFlags::Int, RF_Public|RF_Transient|RF_MarkAsNative, 1, STRUCT_OFFSET(Text3DComponent_eventHasCharacterStyle_Parms, StyleFlags), METADATA_PARAMS(Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::NewProp_StyleFlags_MetaData, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::NewProp_StyleFlags_MetaData)) };
+	void Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::NewProp_ReturnValue_SetBit(void* Obj)
+	{
+		((Text3DComponent_eventHasCharacterStyle_Parms*)Obj)->ReturnValue = 1;
+	}
+	const UE4CodeGen_Private::FBoolPropertyParams Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::NewProp_ReturnValue = { "ReturnValue", nullptr, (EPropertyFlags)0x0010000000000580, UE4CodeGen_Private::EPropertyGenFlags::Bool | UE4CodeGen_Private::EPropertyGenFlags::NativeBool, RF_Public|RF_Transient|RF_MarkAsNative, 1, sizeof(bool), sizeof(Text3DComponent_eventHasCharacterStyle_Parms), &Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::NewProp_ReturnValue_SetBit, METADATA_PARAMS(nullptr, 0) };
+	const UE4CodeGen_Private::FPropertyParamsBase* const Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::PropPointers[] = {
+		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::NewProp_Start,
+		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::NewProp_Count,
+		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::NewProp_StyleFlags,
+		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::NewProp_ReturnValue,
+	};
+#if WITH_METADATA
+	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::Function_MetaDataParams[] = {
+		{ "Category", "Rendering|Components|Text3D|Style" },
+		{ "Comment", "/**\n\x09 * True if every character in the range has all of StyleFlags. Whitespace is ignored unless the\n\x09 * range is only whitespace, so a selection that includes the spaces between words still counts as bold.\n\x09 */" },
+		{ "ModuleRelativePath", "Public/Text3DComponent.h" },
+		{ "ToolTip", "True if every character in the range has all of StyleFlags. Whitespace is ignored unless the\nrange is only whitespace, so a selection that includes the spaces between words still counts as bold." },
+	};
+#endif
+	const UE4CodeGen_Private::FFunctionParams Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::FuncParams = { (UObject*(*)())Z_Construct_UClass_UText3DComponent, nullptr, "HasCharacterStyle", nullptr, nullptr, sizeof(Text3DComponent_eventHasCharacterStyle_Parms), Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::PropPointers, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::PropPointers), RF_Public|RF_Transient|RF_MarkAsNative, (EFunctionFlags)0x54020401, 0, 0, METADATA_PARAMS(Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::Function_MetaDataParams, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::Function_MetaDataParams)) };
+	UFunction* Z_Construct_UFunction_UText3DComponent_HasCharacterStyle()
+	{
+		static UFunction* ReturnFunction = nullptr;
+		if (!ReturnFunction)
+		{
+			UE4CodeGen_Private::ConstructUFunction(ReturnFunction, Z_Construct_UFunction_UText3DComponent_HasCharacterStyle_Statics::FuncParams);
+		}
+		return ReturnFunction;
+	}
+	struct Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics
+	{
+		struct Text3DComponent_eventInsertCharacterStyles_Parms
+		{
+			int32 Index;
+			int32 Count;
+			int32 StyleFlags;
+		};
+#if WITH_METADATA
+		static const UE4CodeGen_Private::FMetaDataPairParam NewProp_Index_MetaData[];
+#endif
+		static const UE4CodeGen_Private::FIntPropertyParams NewProp_Index;
+#if WITH_METADATA
+		static const UE4CodeGen_Private::FMetaDataPairParam NewProp_Count_MetaData[];
+#endif
+		static const UE4CodeGen_Private::FIntPropertyParams NewProp_Count;
+#if WITH_METADATA
+		static const UE4CodeGen_Private::FMetaDataPairParam NewProp_StyleFlags_MetaData[];
+#endif
+		static const UE4CodeGen_Private::FIntPropertyParams NewProp_StyleFlags;
+		static const UE4CodeGen_Private::FPropertyParamsBase* const PropPointers[];
+#if WITH_METADATA
+		static const UE4CodeGen_Private::FMetaDataPairParam Function_MetaDataParams[];
+#endif
+		static const UE4CodeGen_Private::FFunctionParams FuncParams;
+	};
+#if WITH_METADATA
+	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::NewProp_Index_MetaData[] = {
+		{ "NativeConst", "" },
+	};
+#endif
+	const UE4CodeGen_Private::FIntPropertyParams Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::NewProp_Index = { "Index", nullptr, (EPropertyFlags)0x0010000000000082, UE4CodeGen_Private::EPropertyGenFlags::Int, RF_Public|RF_Transient|RF_MarkAsNative, 1, STRUCT_OFFSET(Text3DComponent_eventInsertCharacterStyles_Parms, Index), METADATA_PARAMS(Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::NewProp_Index_MetaData, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::NewProp_Index_MetaData)) };
+#if WITH_METADATA
+	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::NewProp_Count_MetaData[] = {
+		{ "NativeConst", "" },
+	};
+#endif
+	const UE4CodeGen_Private::FIntPropertyParams Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::NewProp_Count = { "Count", nullptr, (EPropertyFlags)0x0010000000000082, UE4CodeGen_Private::EPropertyGenFlags::Int, RF_Public|RF_Transient|RF_MarkAsNative, 1, STRUCT_OFFSET(Text3DComponent_eventInsertCharacterStyles_Parms, Count), METADATA_PARAMS(Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::NewProp_Count_MetaData, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::NewProp_Count_MetaData)) };
+#if WITH_METADATA
+	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::NewProp_StyleFlags_MetaData[] = {
+		{ "NativeConst", "" },
+	};
+#endif
+	const UE4CodeGen_Private::FIntPropertyParams Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::NewProp_StyleFlags = { "StyleFlags", nullptr, (EPropertyFlags)0x0010000000000082, UE4CodeGen_Private::EPropertyGenFlags::Int, RF_Public|RF_Transient|RF_MarkAsNative, 1, STRUCT_OFFSET(Text3DComponent_eventInsertCharacterStyles_Parms, StyleFlags), METADATA_PARAMS(Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::NewProp_StyleFlags_MetaData, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::NewProp_StyleFlags_MetaData)) };
+	const UE4CodeGen_Private::FPropertyParamsBase* const Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::PropPointers[] = {
+		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::NewProp_Index,
+		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::NewProp_Count,
+		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::NewProp_StyleFlags,
+	};
+#if WITH_METADATA
+	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::Function_MetaDataParams[] = {
+		{ "Category", "Rendering|Components|Text3D|Style" },
+		{ "Comment", "/** Make room for Count new characters at Index, giving them StyleFlags. Does not rebuild: call before setting the new Text. */" },
+		{ "ModuleRelativePath", "Public/Text3DComponent.h" },
+		{ "ToolTip", "Make room for Count new characters at Index, giving them StyleFlags. Does not rebuild: call before setting the new Text." },
+	};
+#endif
+	const UE4CodeGen_Private::FFunctionParams Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::FuncParams = { (UObject*(*)())Z_Construct_UClass_UText3DComponent, nullptr, "InsertCharacterStyles", nullptr, nullptr, sizeof(Text3DComponent_eventInsertCharacterStyles_Parms), Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::PropPointers, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::PropPointers), RF_Public|RF_Transient|RF_MarkAsNative, (EFunctionFlags)0x04020401, 0, 0, METADATA_PARAMS(Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::Function_MetaDataParams, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::Function_MetaDataParams)) };
+	UFunction* Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles()
+	{
+		static UFunction* ReturnFunction = nullptr;
+		if (!ReturnFunction)
+		{
+			UE4CodeGen_Private::ConstructUFunction(ReturnFunction, Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles_Statics::FuncParams);
+		}
+		return ReturnFunction;
+	}
+	struct Z_Construct_UFunction_UText3DComponent_RemoveCharacterStyles_Statics
+	{
+		struct Text3DComponent_eventRemoveCharacterStyles_Parms
+		{
+			int32 Index;
+			int32 Count;
+		};
+#if WITH_METADATA
+		static const UE4CodeGen_Private::FMetaDataPairParam NewProp_Index_MetaData[];
+#endif
+		static const UE4CodeGen_Private::FIntPropertyParams NewProp_Index;
+#if WITH_METADATA
+		static const UE4CodeGen_Private::FMetaDataPairParam NewProp_Count_MetaData[];
+#endif
+		static const UE4CodeGen_Private::FIntPropertyParams NewProp_Count;
+		static const UE4CodeGen_Private::FPropertyParamsBase* const PropPointers[];
+#if WITH_METADATA
+		static const UE4CodeGen_Private::FMetaDataPairParam Function_MetaDataParams[];
+#endif
+		static const UE4CodeGen_Private::FFunctionParams FuncParams;
+	};
+#if WITH_METADATA
+	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UFunction_UText3DComponent_RemoveCharacterStyles_Statics::NewProp_Index_MetaData[] = {
+		{ "NativeConst", "" },
+	};
+#endif
+	const UE4CodeGen_Private::FIntPropertyParams Z_Construct_UFunction_UText3DComponent_RemoveCharacterStyles_Statics::NewProp_Index = { "Index", nullptr, (EPropertyFlags)0x0010000000000082, UE4CodeGen_Private::EPropertyGenFlags::Int, RF_Public|RF_Transient|RF_MarkAsNative, 1, STRUCT_OFFSET(Text3DComponent_eventRemoveCharacterStyles_Parms, Index), METADATA_PARAMS(Z_Construct_UFunction_UText3DComponent_RemoveCharacterStyles_Statics::NewProp_Index_MetaData, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_RemoveCharacterStyles_Statics::NewProp_Index_MetaData)) };
+#if WITH_METADATA
+	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UFunction_UText3DComponent_RemoveCharacterStyles_Statics::NewProp_Count_MetaData[] = {
+		{ "NativeConst", "" },
+	};
+#endif
+	const UE4CodeGen_Private::FIntPropertyParams Z_Construct_UFunction_UText3DComponent_RemoveCharacterStyles_Statics::NewProp_Count = { "Count", nullptr, (EPropertyFlags)0x0010000000000082, UE4CodeGen_Private::EPropertyGenFlags::Int, RF_Public|RF_Transient|RF_MarkAsNative, 1, STRUCT_OFFSET(Text3DComponent_eventRemoveCharacterStyles_Parms, Count), METADATA_PARAMS(Z_Construct_UFunction_UText3DComponent_RemoveCharacterStyles_Statics::NewProp_Count_MetaData, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_RemoveCharacterStyles_Statics::NewProp_Count_MetaData)) };
+	const UE4CodeGen_Private::FPropertyParamsBase* const Z_Construct_UFunction_UText3DComponent_RemoveCharacterStyles_Statics::PropPointers[] = {
+		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UFunction_UText3DComponent_RemoveCharacterStyles_Statics::NewProp_Index,
+		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UFunction_UText3DComponent_RemoveCharacterStyles_Statics::NewProp_Count,
+	};
+#if WITH_METADATA
+	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UFunction_UText3DComponent_RemoveCharacterStyles_Statics::Function_MetaDataParams[] = {
+		{ "Category", "Rendering|Components|Text3D|Style" },
+		{ "Comment", "/** Drop the styles of Count characters from Index. Does not rebuild: call before setting the new Text. */" },
+		{ "ModuleRelativePath", "Public/Text3DComponent.h" },
+		{ "ToolTip", "Drop the styles of Count characters from Index. Does not rebuild: call before setting the new Text." },
+	};
+#endif
+	const UE4CodeGen_Private::FFunctionParams Z_Construct_UFunction_UText3DComponent_RemoveCharacterStyles_Statics::FuncParams = { (UObject*(*)())Z_Construct_UClass_UText3DComponent, nullptr, "RemoveCharacterStyles", nullptr, nullptr, sizeof(Text3DComponent_eventRemoveCharacterStyles_Parms), Z_Construct_UFunction_UText3DComponent_RemoveCharacterStyles_Statics::PropPointers, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_RemoveCharacterStyles_Statics::PropPointers), RF_Public|RF_Transient|RF_MarkAsNative, (EFunctionFlags)0x04020401, 0, 0, METADATA_PARAMS(Z_Construct_UFunction_UText3DComponent_RemoveCharacterStyles_Statics::Function_MetaDataParams, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_RemoveCharacterStyles_Statics::Function_MetaDataParams)) };
+	UFunction* Z_Construct_UFunction_UText3DComponent_RemoveCharacterStyles()
+	{
+		static UFunction* ReturnFunction = nullptr;
+		if (!ReturnFunction)
+		{
+			UE4CodeGen_Private::ConstructUFunction(ReturnFunction, Z_Construct_UFunction_UText3DComponent_RemoveCharacterStyles_Statics::FuncParams);
+		}
+		return ReturnFunction;
 	}
 	struct Z_Construct_UFunction_UText3DComponent_SetBackMaterial_Statics
 	{
@@ -548,6 +879,90 @@ void EmptyLinkFunctionForGeneratedCodeText3DComponent() {}
 		if (!ReturnFunction)
 		{
 			UE4CodeGen_Private::ConstructUFunction(ReturnFunction, Z_Construct_UFunction_UText3DComponent_SetBevelType_Statics::FuncParams);
+		}
+		return ReturnFunction;
+	}
+	struct Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics
+	{
+		struct Text3DComponent_eventSetCharacterStyle_Parms
+		{
+			int32 Start;
+			int32 Count;
+			int32 StyleFlags;
+			bool bEnable;
+		};
+#if WITH_METADATA
+		static const UE4CodeGen_Private::FMetaDataPairParam NewProp_Start_MetaData[];
+#endif
+		static const UE4CodeGen_Private::FIntPropertyParams NewProp_Start;
+#if WITH_METADATA
+		static const UE4CodeGen_Private::FMetaDataPairParam NewProp_Count_MetaData[];
+#endif
+		static const UE4CodeGen_Private::FIntPropertyParams NewProp_Count;
+#if WITH_METADATA
+		static const UE4CodeGen_Private::FMetaDataPairParam NewProp_StyleFlags_MetaData[];
+#endif
+		static const UE4CodeGen_Private::FIntPropertyParams NewProp_StyleFlags;
+#if WITH_METADATA
+		static const UE4CodeGen_Private::FMetaDataPairParam NewProp_bEnable_MetaData[];
+#endif
+		static void NewProp_bEnable_SetBit(void* Obj);
+		static const UE4CodeGen_Private::FBoolPropertyParams NewProp_bEnable;
+		static const UE4CodeGen_Private::FPropertyParamsBase* const PropPointers[];
+#if WITH_METADATA
+		static const UE4CodeGen_Private::FMetaDataPairParam Function_MetaDataParams[];
+#endif
+		static const UE4CodeGen_Private::FFunctionParams FuncParams;
+	};
+#if WITH_METADATA
+	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_Start_MetaData[] = {
+		{ "NativeConst", "" },
+	};
+#endif
+	const UE4CodeGen_Private::FIntPropertyParams Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_Start = { "Start", nullptr, (EPropertyFlags)0x0010000000000082, UE4CodeGen_Private::EPropertyGenFlags::Int, RF_Public|RF_Transient|RF_MarkAsNative, 1, STRUCT_OFFSET(Text3DComponent_eventSetCharacterStyle_Parms, Start), METADATA_PARAMS(Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_Start_MetaData, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_Start_MetaData)) };
+#if WITH_METADATA
+	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_Count_MetaData[] = {
+		{ "NativeConst", "" },
+	};
+#endif
+	const UE4CodeGen_Private::FIntPropertyParams Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_Count = { "Count", nullptr, (EPropertyFlags)0x0010000000000082, UE4CodeGen_Private::EPropertyGenFlags::Int, RF_Public|RF_Transient|RF_MarkAsNative, 1, STRUCT_OFFSET(Text3DComponent_eventSetCharacterStyle_Parms, Count), METADATA_PARAMS(Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_Count_MetaData, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_Count_MetaData)) };
+#if WITH_METADATA
+	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_StyleFlags_MetaData[] = {
+		{ "NativeConst", "" },
+	};
+#endif
+	const UE4CodeGen_Private::FIntPropertyParams Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_StyleFlags = { "StyleFlags", nullptr, (EPropertyFlags)0x0010000000000082, UE4CodeGen_Private::EPropertyGenFlags::Int, RF_Public|RF_Transient|RF_MarkAsNative, 1, STRUCT_OFFSET(Text3DComponent_eventSetCharacterStyle_Parms, StyleFlags), METADATA_PARAMS(Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_StyleFlags_MetaData, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_StyleFlags_MetaData)) };
+#if WITH_METADATA
+	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_bEnable_MetaData[] = {
+		{ "NativeConst", "" },
+	};
+#endif
+	void Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_bEnable_SetBit(void* Obj)
+	{
+		((Text3DComponent_eventSetCharacterStyle_Parms*)Obj)->bEnable = 1;
+	}
+	const UE4CodeGen_Private::FBoolPropertyParams Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_bEnable = { "bEnable", nullptr, (EPropertyFlags)0x0010000000000082, UE4CodeGen_Private::EPropertyGenFlags::Bool | UE4CodeGen_Private::EPropertyGenFlags::NativeBool, RF_Public|RF_Transient|RF_MarkAsNative, 1, sizeof(bool), sizeof(Text3DComponent_eventSetCharacterStyle_Parms), &Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_bEnable_SetBit, METADATA_PARAMS(Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_bEnable_MetaData, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_bEnable_MetaData)) };
+	const UE4CodeGen_Private::FPropertyParamsBase* const Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::PropPointers[] = {
+		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_Start,
+		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_Count,
+		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_StyleFlags,
+		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::NewProp_bEnable,
+	};
+#if WITH_METADATA
+	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::Function_MetaDataParams[] = {
+		{ "Category", "Rendering|Components|Text3D|Style" },
+		{ "Comment", "/** Turn style flags (1 = bold, 2 = italic, 4 = underline) on or off for Count characters from Start, then rebuild */" },
+		{ "ModuleRelativePath", "Public/Text3DComponent.h" },
+		{ "ToolTip", "Turn style flags (1 = bold, 2 = italic, 4 = underline) on or off for Count characters from Start, then rebuild" },
+	};
+#endif
+	const UE4CodeGen_Private::FFunctionParams Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::FuncParams = { (UObject*(*)())Z_Construct_UClass_UText3DComponent, nullptr, "SetCharacterStyle", nullptr, nullptr, sizeof(Text3DComponent_eventSetCharacterStyle_Parms), Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::PropPointers, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::PropPointers), RF_Public|RF_Transient|RF_MarkAsNative, (EFunctionFlags)0x04020401, 0, 0, METADATA_PARAMS(Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::Function_MetaDataParams, UE_ARRAY_COUNT(Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::Function_MetaDataParams)) };
+	UFunction* Z_Construct_UFunction_UText3DComponent_SetCharacterStyle()
+	{
+		static UFunction* ReturnFunction = nullptr;
+		if (!ReturnFunction)
+		{
+			UE4CodeGen_Private::ConstructUFunction(ReturnFunction, Z_Construct_UFunction_UText3DComponent_SetCharacterStyle_Statics::FuncParams);
 		}
 		return ReturnFunction;
 	}
@@ -1397,6 +1812,11 @@ void EmptyLinkFunctionForGeneratedCodeText3DComponent() {}
 #endif
 		static void NewProp_bScaleProportionally_SetBit(void* Obj);
 		static const UE4CodeGen_Private::FBoolPropertyParams NewProp_bScaleProportionally;
+		static const UE4CodeGen_Private::FBytePropertyParams NewProp_CharacterStyles_Inner;
+#if WITH_METADATA
+		static const UE4CodeGen_Private::FMetaDataPairParam NewProp_CharacterStyles_MetaData[];
+#endif
+		static const UE4CodeGen_Private::FArrayPropertyParams NewProp_CharacterStyles;
 #if WITH_METADATA
 		static const UE4CodeGen_Private::FMetaDataPairParam NewProp_TextRoot_MetaData[];
 #endif
@@ -1411,6 +1831,11 @@ void EmptyLinkFunctionForGeneratedCodeText3DComponent() {}
 		static const UE4CodeGen_Private::FMetaDataPairParam NewProp_CharacterMeshes_MetaData[];
 #endif
 		static const UE4CodeGen_Private::FArrayPropertyParams NewProp_CharacterMeshes;
+		static const UE4CodeGen_Private::FObjectPropertyParams NewProp_UnderlineMeshes_Inner;
+#if WITH_METADATA
+		static const UE4CodeGen_Private::FMetaDataPairParam NewProp_UnderlineMeshes_MetaData[];
+#endif
+		static const UE4CodeGen_Private::FArrayPropertyParams NewProp_UnderlineMeshes;
 		static const UE4CodeGen_Private::FPropertyParamsBase* const PropPointers[];
 		static const FCppClassTypeInfoStatic StaticCppClassTypeInfo;
 		static const UE4CodeGen_Private::FClassParams ClassParams;
@@ -1420,11 +1845,17 @@ void EmptyLinkFunctionForGeneratedCodeText3DComponent() {}
 		(UObject* (*)())Z_Construct_UPackage__Script_Text3D,
 	};
 	const FClassFunctionLinkInfo Z_Construct_UClass_UText3DComponent_Statics::FuncInfo[] = {
+		{ &Z_Construct_UFunction_UText3DComponent_ClearCharacterStyles, "ClearCharacterStyles" }, // 1885923621
+		{ &Z_Construct_UFunction_UText3DComponent_GetCharacterStyle, "GetCharacterStyle" }, // 448767631
+		{ &Z_Construct_UFunction_UText3DComponent_HasCharacterStyle, "HasCharacterStyle" }, // 1369978182
+		{ &Z_Construct_UFunction_UText3DComponent_InsertCharacterStyles, "InsertCharacterStyles" }, // 3749659899
+		{ &Z_Construct_UFunction_UText3DComponent_RemoveCharacterStyles, "RemoveCharacterStyles" }, // 4104672726
 		{ &Z_Construct_UFunction_UText3DComponent_SetBackMaterial, "SetBackMaterial" }, // 3208336970
 		{ &Z_Construct_UFunction_UText3DComponent_SetBevel, "SetBevel" }, // 3305886433
 		{ &Z_Construct_UFunction_UText3DComponent_SetBevelMaterial, "SetBevelMaterial" }, // 962014081
 		{ &Z_Construct_UFunction_UText3DComponent_SetBevelSegments, "SetBevelSegments" }, // 3659299030
 		{ &Z_Construct_UFunction_UText3DComponent_SetBevelType, "SetBevelType" }, // 2606760175
+		{ &Z_Construct_UFunction_UText3DComponent_SetCharacterStyle, "SetCharacterStyle" }, // 1263151490
 		{ &Z_Construct_UFunction_UText3DComponent_SetExtrude, "SetExtrude" }, // 2977411864
 		{ &Z_Construct_UFunction_UText3DComponent_SetExtrudeMaterial, "SetExtrudeMaterial" }, // 2588964788
 		{ &Z_Construct_UFunction_UText3DComponent_SetFont, "SetFont" }, // 3422343876
@@ -1696,6 +2127,16 @@ void EmptyLinkFunctionForGeneratedCodeText3DComponent() {}
 		((UText3DComponent*)Obj)->bScaleProportionally = 1;
 	}
 	const UE4CodeGen_Private::FBoolPropertyParams Z_Construct_UClass_UText3DComponent_Statics::NewProp_bScaleProportionally = { "bScaleProportionally", nullptr, (EPropertyFlags)0x0010000000000005, UE4CodeGen_Private::EPropertyGenFlags::Bool | UE4CodeGen_Private::EPropertyGenFlags::NativeBool, RF_Public|RF_Transient|RF_MarkAsNative, 1, sizeof(bool), sizeof(UText3DComponent), &Z_Construct_UClass_UText3DComponent_Statics::NewProp_bScaleProportionally_SetBit, METADATA_PARAMS(Z_Construct_UClass_UText3DComponent_Statics::NewProp_bScaleProportionally_MetaData, UE_ARRAY_COUNT(Z_Construct_UClass_UText3DComponent_Statics::NewProp_bScaleProportionally_MetaData)) };
+	const UE4CodeGen_Private::FBytePropertyParams Z_Construct_UClass_UText3DComponent_Statics::NewProp_CharacterStyles_Inner = { "CharacterStyles", nullptr, (EPropertyFlags)0x0000000000000000, UE4CodeGen_Private::EPropertyGenFlags::Byte, RF_Public|RF_Transient|RF_MarkAsNative, 1, 0, nullptr, METADATA_PARAMS(nullptr, 0) };
+#if WITH_METADATA
+	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UClass_UText3DComponent_Statics::NewProp_CharacterStyles_MetaData[] = {
+		{ "Category", "Text3D|Style" },
+		{ "Comment", "/**\n\x09 * Style flags per character of Text: 1 = bold, 2 = italic, 4 = underline (add them to combine).\n\x09 * Indexed by Unicode character, so a character outside the BMP (two UTF-16 units) has one entry,\n\x09 * matching Python string indices. Characters past the end of the array have no style.\n\x09 * Use SetCharacterStyle to change it; it is kept as-is when Text changes, so callers that\n\x09 * insert or delete characters should call InsertCharacterStyles / RemoveCharacterStyles first.\n\x09 */" },
+		{ "ModuleRelativePath", "Public/Text3DComponent.h" },
+		{ "ToolTip", "Style flags per character of Text: 1 = bold, 2 = italic, 4 = underline (add them to combine).\nIndexed by Unicode character, so a character outside the BMP (two UTF-16 units) has one entry,\nmatching Python string indices. Characters past the end of the array have no style.\nUse SetCharacterStyle to change it; it is kept as-is when Text changes, so callers that\ninsert or delete characters should call InsertCharacterStyles / RemoveCharacterStyles first." },
+	};
+#endif
+	const UE4CodeGen_Private::FArrayPropertyParams Z_Construct_UClass_UText3DComponent_Statics::NewProp_CharacterStyles = { "CharacterStyles", nullptr, (EPropertyFlags)0x0010040000000015, UE4CodeGen_Private::EPropertyGenFlags::Array, RF_Public|RF_Transient|RF_MarkAsNative, 1, STRUCT_OFFSET(UText3DComponent, CharacterStyles), EArrayPropertyFlags::None, METADATA_PARAMS(Z_Construct_UClass_UText3DComponent_Statics::NewProp_CharacterStyles_MetaData, UE_ARRAY_COUNT(Z_Construct_UClass_UText3DComponent_Statics::NewProp_CharacterStyles_MetaData)) };
 #if WITH_METADATA
 	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UClass_UText3DComponent_Statics::NewProp_TextRoot_MetaData[] = {
 		{ "EditInline", "true" },
@@ -1719,6 +2160,16 @@ void EmptyLinkFunctionForGeneratedCodeText3DComponent() {}
 	};
 #endif
 	const UE4CodeGen_Private::FArrayPropertyParams Z_Construct_UClass_UText3DComponent_Statics::NewProp_CharacterMeshes = { "CharacterMeshes", nullptr, (EPropertyFlags)0x0040008000002008, UE4CodeGen_Private::EPropertyGenFlags::Array, RF_Public|RF_Transient|RF_MarkAsNative, 1, STRUCT_OFFSET(UText3DComponent, CharacterMeshes), EArrayPropertyFlags::None, METADATA_PARAMS(Z_Construct_UClass_UText3DComponent_Statics::NewProp_CharacterMeshes_MetaData, UE_ARRAY_COUNT(Z_Construct_UClass_UText3DComponent_Statics::NewProp_CharacterMeshes_MetaData)) };
+	const UE4CodeGen_Private::FObjectPropertyParams Z_Construct_UClass_UText3DComponent_Statics::NewProp_UnderlineMeshes_Inner = { "UnderlineMeshes", nullptr, (EPropertyFlags)0x0000000000080008, UE4CodeGen_Private::EPropertyGenFlags::Object, RF_Public|RF_Transient|RF_MarkAsNative, 1, 0, Z_Construct_UClass_UStaticMeshComponent_NoRegister, METADATA_PARAMS(nullptr, 0) };
+#if WITH_METADATA
+	const UE4CodeGen_Private::FMetaDataPairParam Z_Construct_UClass_UText3DComponent_Statics::NewProp_UnderlineMeshes_MetaData[] = {
+		{ "Comment", "/** Underline bars, one per run of underlined characters on a line. Kept apart from CharacterMeshes so glyph indices stay one mesh per visible character. */" },
+		{ "EditInline", "true" },
+		{ "ModuleRelativePath", "Public/Text3DComponent.h" },
+		{ "ToolTip", "Underline bars, one per run of underlined characters on a line. Kept apart from CharacterMeshes so glyph indices stay one mesh per visible character." },
+	};
+#endif
+	const UE4CodeGen_Private::FArrayPropertyParams Z_Construct_UClass_UText3DComponent_Statics::NewProp_UnderlineMeshes = { "UnderlineMeshes", nullptr, (EPropertyFlags)0x0040008000002008, UE4CodeGen_Private::EPropertyGenFlags::Array, RF_Public|RF_Transient|RF_MarkAsNative, 1, STRUCT_OFFSET(UText3DComponent, UnderlineMeshes), EArrayPropertyFlags::None, METADATA_PARAMS(Z_Construct_UClass_UText3DComponent_Statics::NewProp_UnderlineMeshes_MetaData, UE_ARRAY_COUNT(Z_Construct_UClass_UText3DComponent_Statics::NewProp_UnderlineMeshes_MetaData)) };
 	const UE4CodeGen_Private::FPropertyParamsBase* const Z_Construct_UClass_UText3DComponent_Statics::PropPointers[] = {
 		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UClass_UText3DComponent_Statics::NewProp_Text,
 		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UClass_UText3DComponent_Statics::NewProp_Extrude,
@@ -1744,11 +2195,15 @@ void EmptyLinkFunctionForGeneratedCodeText3DComponent() {}
 		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UClass_UText3DComponent_Statics::NewProp_bHasMaxHeight,
 		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UClass_UText3DComponent_Statics::NewProp_MaxHeight,
 		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UClass_UText3DComponent_Statics::NewProp_bScaleProportionally,
+		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UClass_UText3DComponent_Statics::NewProp_CharacterStyles_Inner,
+		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UClass_UText3DComponent_Statics::NewProp_CharacterStyles,
 		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UClass_UText3DComponent_Statics::NewProp_TextRoot,
 		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UClass_UText3DComponent_Statics::NewProp_CharacterKernings_Inner,
 		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UClass_UText3DComponent_Statics::NewProp_CharacterKernings,
 		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UClass_UText3DComponent_Statics::NewProp_CharacterMeshes_Inner,
 		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UClass_UText3DComponent_Statics::NewProp_CharacterMeshes,
+		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UClass_UText3DComponent_Statics::NewProp_UnderlineMeshes_Inner,
+		(const UE4CodeGen_Private::FPropertyParamsBase*)&Z_Construct_UClass_UText3DComponent_Statics::NewProp_UnderlineMeshes,
 	};
 	const FCppClassTypeInfoStatic Z_Construct_UClass_UText3DComponent_Statics::StaticCppClassTypeInfo = {
 		TCppClassTypeTraits<UText3DComponent>::IsAbstract,
@@ -1777,7 +2232,7 @@ void EmptyLinkFunctionForGeneratedCodeText3DComponent() {}
 		}
 		return OuterClass;
 	}
-	IMPLEMENT_CLASS(UText3DComponent, 3049776945);
+	IMPLEMENT_CLASS(UText3DComponent, 1940248638);
 	template<> TEXT3D_API UClass* StaticClass<UText3DComponent>()
 	{
 		return UText3DComponent::StaticClass();

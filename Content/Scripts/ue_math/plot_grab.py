@@ -1,10 +1,11 @@
 """
 plot_grab.py - drag plots with the mouse
 
-    left drag on a line (grid, axis, curve, frame)  rotates the plot
-    left drag elsewhere on a plot                   moves around in it
+    left drag on a plot                             moves around in it
 
-Plots themselves are not dragged around.
+Plots themselves never move: they are not dragged around, and not turned
+either. (Set Grab.turns = True to turn a plot again by dragging one of its
+lines: grid, axis, curve, frame.)
 
 While the cursor is hidden, what the camera looks at is grabbed. Zooming is in
 plot_scroll, and what is pointed at is shown by plot_tooltip.
@@ -63,6 +64,8 @@ def set_actor_quat(actor, q) -> None:
 class Grab:
     """Follows the mouse. Knows rays, not Unreal."""
 
+    turns = False               # may a drag on a line turn the whole plot?
+
     def __init__(self):
         self.held = None            # target
         self.mode = None            # 'turn' | 'pan'
@@ -86,7 +89,7 @@ class Grab:
     def _press(self, targets, origin, direction, forward, may_grab):
         found = []                  # (distance, target, point, is a line)
         for t in targets:
-            lines = t.grab_lines()
+            lines = t.grab_lines() if self.turns else None
             if lines is not None and len(lines[0]):
                 hit = quat.pick_segment(*lines, origin, direction, TOLERANCE)
                 if hit is not None:

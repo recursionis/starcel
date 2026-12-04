@@ -319,6 +319,12 @@ class PyActorText3DExecutor:
                 env['marcus'] = marcus
             except Exception as e:
                 ue.log_warning(f'PyActorText3DExecutor: no marcus: {e}')
+        if 'camera_settings' in code:
+            try:
+                from camera_settings import camera_settings   # the camera table
+                env['camera_settings'] = camera_settings
+            except Exception as e:
+                ue.log_warning(f'PyActorText3DExecutor: no camera_settings: {e}')
         # Running must not move the edit caret. Executed code routinely
         # rebuilds the scene, which resets PyActorText3D's class-level caret
         # state to 0 — so snapshot the caret before exec and re-pin it after,
