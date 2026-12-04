@@ -7,6 +7,11 @@ for the second, blue for the third. Drag a sphere around the block to turn
 its direction; the blocks follow. Hold Ctrl while dragging to snap to every
 45 degrees: the 26 directions made of up / down, left / right and far / near.
 
+Hold Shift while dragging to slide the sphere along its stem instead: the
+blocks move further apart or closer together (never closer than touching),
+the second block moving with the sphere. Ctrl+Shift snaps the extra distance
+to whole cells. Shift can be pressed or let go in the middle of a drag.
+
 Dragging maps the mouse onto a sphere around the first block: the part of
 it facing you follows the mouse, and pushing past its edge wraps around to
 the back, so every direction can be reached (a sphere that starts behind
@@ -33,6 +38,8 @@ HOVER_SCALE = 1.4
 PICK_MARGIN = 1.5           # picked this many radii from its center
 STEM_THICKNESS = 0.03
 CTRL_KEYS = ('LeftControl', 'RightControl')
+SHIFT_KEYS = ('LeftShift', 'RightShift')
+HEAD_ON = 0.95              # |view . stem| from which Shift-drags go up / down
 
 # Where the blocks go when nobody turned them: across (+X), sideways (+Y)
 # and downwards (-Z), as _layout_blocks always did.
@@ -119,10 +126,14 @@ class SpreadHandles:
                 self.handles.append(self._spawn(axis))
         for h in self.handles:
             d = r.spread_direction(h['axis'])
-            radius = step(d, spacing) / 2
-            if self._drag is not None and self._drag['handle'] is h:
-                radius = self._drag['radius']
-            h['center'], h['direction'], h['radius'] = center, d, radius
+            # Halfway between touching blocks, plus the gap: the sphere
+            # moves with the second block when the gap changes
+            half = step(d, spacing) / 2
+            radius = half + r.spread_gaps[h['axis']]
+            g = self._drag
+            if g is not None and g['handle'] is h and g['mode'] == 'turn':
+                radius = g['radius']
+            h['center'], h['direction'], h['radius'], h['half'] = center, d, radius, half
             h['actor'].set_actor_location(_vec(center + d * radius))
             self._place_stem(h['stem'], center, center + d * (radius - SIZE / 2))
         from .resize_controller import watch
@@ -208,9 +219,13 @@ class SpreadHandles:
             gap = np.linalg.norm(to - t * direction)
             if gap > SIZE / 2 * PICK_MARGIN:
                 continue
-            if best is None or t < best[0]:
-                best = (float(t), i, (float(gap / t), float(t)))
-        return best
+            if best is None or t < best[1][1]:
+                best = (i, (float(gap / t), float(t)))
+        if best is None:
+            return None
+        # Before any gridline (ranked from 0 up): looking down a stem, the
+        # first block's lines are in front of its sphere
+        return best[1][1] - 1e12, best[0], best[1]
 
     def reachable(self, pc, ray, index, pick):
         """False when something solid is in front of the sphere."""
@@ -246,24 +261,51 @@ class SpreadHandles:
         self._hover = None
 
     def start(self, index, ray, distance, camera):
-        h = self.handles[index]
-        _, forward, _ = camera
+        self.renderer.begin_resize()
+        self._begin(self.handles[index], ray, camera)
+        self.dragging = True
+
+    def _begin(self, h, ray, camera, mode=None):
+        """Start turning the sphere around the block ('turn') or sliding it
+        along its stem ('gap', Shift), from where it is now."""
+        if mode is None:
+            mode = 'gap' if self._keys_down(SHIFT_KEYS) else 'turn'
+        _, forward, up = camera
         forward = _unit(forward)
         # The center as it is now (UE may have rebased the world)
         center = _arr(h['actor'].get_actor_location()) - h['direction'] * h['radius']
-        toward = -forward
-        pole = toward if h['direction'] @ toward >= 0 else -toward
-        hint = _unit(np.cross(forward, [0.0, 0.0, 1.0]))
-        if hint is None:
-            hint = _unit(np.cross(forward, [0.0, 1.0, 0.0]))
-        grabbed = self._on_view_plane(center, forward, *ray)
-        seen = h['direction'] - (h['direction'] @ forward) * forward
-        offset = (seen * h['radius'] - (grabbed - center)
-                  if grabbed is not None else np.zeros(3))
-        self.renderer.begin_resize()
-        self._drag = dict(handle=h, center=center, forward=forward, pole=pole,
-                          hint=hint, offset=offset, radius=h['radius'])
-        self.dragging = True
+        g = dict(handle=h, mode=mode, camera=camera, center=center,
+                 forward=forward, radius=h['radius'])
+        if mode == 'gap':
+            g.update(gap=self.renderer.spread_gaps[h['axis']], up=_unit(up))
+            g['at'] = self._along_stem(g, *ray)
+        else:
+            toward = -forward
+            pole = toward if h['direction'] @ toward >= 0 else -toward
+            hint = _unit(np.cross(forward, [0.0, 0.0, 1.0]))
+            if hint is None:
+                hint = _unit(np.cross(forward, [0.0, 1.0, 0.0]))
+            grabbed = self._on_view_plane(center, forward, *ray)
+            seen = h['direction'] - (h['direction'] @ forward) * forward
+            offset = (seen * h['radius'] - (grabbed - center)
+                      if grabbed is not None else np.zeros(3))
+            g.update(pole=pole, hint=hint, offset=offset)
+        self._drag = g
+
+    def _along_stem(self, g, origin, direction):
+        """How far along the stem the mouse ray points, or None. Looking down
+        the stem, moving the mouse up goes further."""
+        d = g['handle']['direction']
+        b = direction @ d
+        if abs(b) > HEAD_ON:
+            sphere = g['center'] + d * g['radius']
+            point = self._on_view_plane(sphere, g['forward'], origin, direction)
+            if point is None:
+                return None
+            return g['radius'] + (point - sphere) @ g['up']
+        # Closest point of the stem's line to the ray
+        w = origin - g['center']
+        return float(((w @ d) - b * (w @ direction)) / (1.0 - b * b))
 
     @staticmethod
     def _on_view_plane(center, forward, origin, direction):
@@ -275,24 +317,49 @@ class SpreadHandles:
 
     def drag(self, origin, direction):
         g = self._drag
+        h = g['handle']
+        mode = 'gap' if self._keys_down(SHIFT_KEYS) else 'turn'
+        if mode != g['mode']:       # Shift pressed or let go: carry on from here
+            self.renderer.set_spread_direction(h['axis'], h['direction'])
+            self._begin(h, (origin, direction), g['camera'], mode)
+            return
+        if mode == 'gap':
+            self._drag_gap(origin, direction)
+            return
         point = self._on_view_plane(g['center'], g['forward'], origin, direction)
         if point is None:
             return
         offset = point - g['center'] + g['offset']
         offset -= (offset @ g['forward']) * g['forward']
         d = wrap(offset, g['radius'], g['pole'], g['hint'])
-        if self._ctrl_down():
+        if self._keys_down(CTRL_KEYS):
             d = snap(d)
-        h = g['handle']
         if np.allclose(d, h['direction'], atol=1e-4):
             return
         self.renderer.set_spread_direction(h['axis'], d)
         self._scale(HOVER_SCALE)
 
-    def _ctrl_down(self):
+    def _drag_gap(self, origin, direction):
+        g = self._drag
+        at = self._along_stem(g, origin, direction)
+        if at is None or g['at'] is None:
+            if g['at'] is None:
+                g['at'] = at
+            return
+        gap = max(0.0, g['gap'] + at - g['at'])
+        if self._keys_down(CTRL_KEYS):
+            cell = self.renderer.base_cell_spacing
+            gap = round(gap / cell) * cell
+        axis = g['handle']['axis']
+        if abs(gap - self.renderer.spread_gaps[axis]) < 0.1:
+            return
+        self.renderer.set_spread_gap(axis, gap)
+        self._scale(HOVER_SCALE)
+
+    def _keys_down(self, keys):
         try:
             pc = self.any_actor().get_player_controller()
-            return any(pc.is_input_key_down(k) for k in CTRL_KEYS)
+            return any(pc.is_input_key_down(k) for k in keys)
         except Exception:
             return False
 
@@ -303,6 +370,7 @@ class SpreadHandles:
         if h is not None:
             d = h['direction']
             ue.log(f"Table spread: {NAMES[h['axis']]} direction "
-                   f"({d[0]:.2f}, {d[1]:.2f}, {d[2]:.2f})")
+                   f"({d[0]:.2f}, {d[1]:.2f}, {d[2]:.2f}), "
+                   f"gap {self.renderer.spread_gaps[h['axis']]:.0f}")
             # Back to the radius that fits the new direction
             self.renderer.set_spread_direction(h['axis'], d)

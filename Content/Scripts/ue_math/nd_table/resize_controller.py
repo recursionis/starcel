@@ -192,6 +192,18 @@ def _on_plane(point, normal, origin, direction):
     return origin + direction * t if t > 0 else None
 
 
+def _options(meta):
+    """The resizings a gridline offers: a 3D table's lines each separate
+    cells along two axes (a list), other lines one (a dict)."""
+    return meta if isinstance(meta, list) else [meta]
+
+
+def _facing(meta, view):
+    """Of a line's resizings, the one whose drag direction is the most
+    across the view, i.e. the one whose change shows the most."""
+    return min(_options(meta), key=lambda m: abs(_arr(m['direction']) @ view))
+
+
 class GridlineResizeController:
     """Resizing of one renderer's table."""
 
@@ -201,6 +213,7 @@ class GridlineResizeController:
         self._hover = None          # highlighted line
         self._arrays = None
         self._drag = None
+        self._choice = None         # (line, meta) of the last pick
 
     def alive(self):
         lines = self.renderer.gridline_actors
@@ -216,6 +229,7 @@ class GridlineResizeController:
     def gridlines_removed(self):
         self._arrays = None
         self._hover = None
+        self._choice = None
 
     # picking
 
@@ -256,7 +270,15 @@ class GridlineResizeController:
         rank = np.round(angle / (TOLERANCE / 3)) * 1e9 + t
         rank[angle > TOLERANCE] = np.inf
         k = int(rank.argmin())
+        self._choice = (index[k], _facing(
+            r.gridline_segments[index[k]]['meta'], direction))
         return float(rank[k]), index[k], (float(angle[k]), float(t[k]))
+
+    def _meta(self, line):
+        """What dragging *line* resizes, as seen in the last pick."""
+        if self._choice is not None and self._choice[0] == line:
+            return self._choice[1]
+        return _options(self.renderer.gridline_segments[line]['meta'])[0]
 
     def reachable(self, pc, ray, line, pick):
         """False when something solid is in front of the line, or when the
@@ -275,7 +297,7 @@ class GridlineResizeController:
         return actor == pc.get_controlled_pawn()
 
     def cursor(self, line):
-        d = self.renderer.gridline_segments[line]['meta']['direction']
+        d = self._meta(line)['direction']
         if abs(d.z) > 0.5:
             return EMouseCursor.ResizeUpDown
         if abs(d.y) > 0.5:
@@ -304,8 +326,7 @@ class GridlineResizeController:
 
     def start(self, line, ray, distance, camera):
         r = self.renderer
-        segment = r.gridline_segments[line]
-        meta = segment['meta']
+        meta = self._meta(line)
         axis, index = meta['axis'], meta['resize_target_index']
         direction = _arr(meta['direction'])
         _, forward, up = camera

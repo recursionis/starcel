@@ -411,6 +411,21 @@ _TEST_LABEL_SCALE = 2.0
 _TEST_LABELS = []
 
 
+def _actor_counts():
+    """Counter of world actors by class name, or None if unavailable."""
+    try:
+        import collections
+        counts = collections.Counter()
+        for a in get_world().all_actors():
+            try:
+                counts[a.get_class().get_name()] += 1
+            except Exception:
+                counts['?'] += 1
+        return counts
+    except Exception:
+        return None
+
+
 def _spawn_test_label(fn_name, base_y):
     """Spawn a Text3D reading *fn_name* over the test's band at *base_y*."""
     try:
@@ -2000,6 +2015,7 @@ def test_spawn_all(uobject=None, input_manager=None, tests=None):
     timings = {}   # fn_name -> seconds (whole-fn wall time)
     layout = {}   # fn_name -> base_y allocated
     errors = {}   # fn_name -> top-level exception if the whole fn blew up
+    added = {}    # fn_name -> Counter of actors it added, by class
     y_cursor = 0    # next available Y (sequential allocation)
 
     def _run(fn_name, fn_call):
@@ -2008,6 +2024,7 @@ def test_spawn_all(uobject=None, input_manager=None, tests=None):
         layout[fn_name] = base_y
         span = _TEST_Y_SPAN.get(fn_name, 1000)
         _section(f'{fn_name}  (base_y={base_y}, span={span})')
+        before = _actor_counts()
         _spawn_test_label(fn_name, base_y)
         t0 = time.monotonic()
         try:
@@ -2019,6 +2036,12 @@ def test_spawn_all(uobject=None, input_manager=None, tests=None):
             _log_exception(fn_name, e)
         timings[fn_name] = time.monotonic() - t0
         _log(f'  total elapsed: {timings[fn_name]:.2f}s')
+        after = _actor_counts()
+        if before is not None and after is not None:
+            diff = after - before
+            added[fn_name] = diff
+            top = ', '.join(f'{c} {k}' for k, c in diff.most_common(4))
+            _log(f'  actors added: {sum(diff.values())}  ({top})')
         y_cursor += span
 
     for fn_name, fn in non_interactive:
@@ -2073,14 +2096,18 @@ def test_spawn_all(uobject=None, input_manager=None, tests=None):
 
     # Per-fn elapsed times (spot hangs/slow tests) + base_y allocation
     _log('')
-    _log('Per-fn timings + Y-band layout:')
-    _log(f'  {"elapsed":>8}  {"base_y":>7}  {"span":>5}  test')
-    _log(f'  {"-"*8}  {"-"*7}  {"-"*5}  {"-"*40}')
+    _log('Per-fn timings + Y-band layout + actors added:')
+    _log(f'  {"elapsed":>8}  {"base_y":>7}  {"span":>5}  {"actors":>6}  '
+         f'{"meshes":>6}  test')
+    _log(f'  {"-"*8}  {"-"*7}  {"-"*5}  {"-"*6}  {"-"*6}  {"-"*40}')
     for name, secs in timings.items():
         marker = '  (fn-level error)' if name in errors else ''
         by = layout.get(name, 0)
         sp = _TEST_Y_SPAN.get(name, 0)
-        _log(f'  {secs:7.2f}s  {by:>7}  {sp:>5}  {name}{marker}')
+        d = added.get(name)
+        n_all = f'{sum(d.values()):6d}' if d is not None else '     ?'
+        n_sm = f'{d["StaticMeshActor"]:6d}' if d is not None else '     ?'
+        _log(f'  {secs:7.2f}s  {by:>7}  {sp:>5}  {n_all}  {n_sm}  {name}{marker}')
 
     _log_slowest(timings, results, errors)
 

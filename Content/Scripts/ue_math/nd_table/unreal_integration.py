@@ -63,8 +63,8 @@ class UnrealTableRenderer:
     MAX_EMPTY = 2000        # tables with more empty cells show none
 
     # All gridlines of a table are instances of one InstancedStaticMeshComponent
-    # (one actor, one draw call). The material needs "Used with Instanced
-    # Static Meshes" ticked, or packaged builds draw the default material.
+    # (one actor, one draw call). The material (an instance of M_ColorUnlit)
+    # needs "Used with Instanced Static Meshes" ticked on its parent.
     GRIDLINE_MATERIAL = '/Game/Materials/M_BlackUnlit.M_BlackUnlit'
 
     LABEL_OFFSET = 100.0    # top of a 4D+ block's label above the block (80 high)
@@ -132,6 +132,8 @@ class UnrealTableRenderer:
         # Which way a 4D+ table's blocks go along its grid's 1st, 2nd and 3rd
         # direction (None: the default), and the spheres that turn them
         self.spread_directions = [None, None, None]
+        # ... and how much further apart than touching (Shift+drag a sphere)
+        self.spread_gaps = [0.0, 0.0, 0.0]
         self.spread_handles = None
         # Where each block starts, from _last_world_location (key: the
         # indices past the third; () for tables up to 3D)
@@ -489,6 +491,15 @@ class UnrealTableRenderer:
             direction = np.asarray(direction, float)
             direction = direction / np.linalg.norm(direction)
         self.spread_directions[axis] = direction
+        self._relayout_blocks()
+
+    def set_spread_gap(self, axis: int, gap: float):
+        """Move a 4D+ table's blocks further apart along the grid's *axis*:
+        *gap* is the distance added to the closest they can be (>= 0)."""
+        self.spread_gaps[axis] = max(0.0, float(gap))
+        self._relayout_blocks()
+
+    def _relayout_blocks(self):
         if self._last_table is not None and self._last_table.ndim > 3:
             self._refresh_world_location()
             self._layout()
@@ -522,6 +533,8 @@ class UnrealTableRenderer:
                 self.set_user_size(axis, index, size)
         for axis, d in enumerate(view.get('spread', ())):
             self.spread_directions[axis] = None if d is None else np.array(d, float)
+        for axis, gap in enumerate(view.get('spread_gap', ())):
+            self.spread_gaps[axis] = float(gap)
         self.cell_formats = {tuple(i): f for i, f in view.get('formats', ())}
         self.cell_styles = {tuple(i): int(s) for i, s in view.get('styles', ())}
 
@@ -542,6 +555,7 @@ class UnrealTableRenderer:
                                     self.user_cell_size_per_layer)],
             'spread': [None if d is None else [float(c) for c in d]
                        for d in self.spread_directions],
+            'spread_gap': [float(g) for g in self.spread_gaps],
             'formats': [[[int(i) for i in index], f]
                         for index, f in self.cell_formats.items()],
             'styles': [[[int(i) for i in index], int(s)]
@@ -1088,13 +1102,15 @@ class UnrealTableRenderer:
             self._clear_gridlines()
         if not self.cylinder_mesh or self.world is None:
             return None
-        from unreal_engine.classes import Material
+        # MaterialInterface: GRIDLINE_MATERIAL is a material instance, which
+        # load_object(Material, ...) refuses to load
+        from unreal_engine.classes import MaterialInterface
         actor = self.world.actor_spawn(Actor)
         ism = actor.add_actor_root_component(InstancedStaticMeshComponent, 'Gridlines')
         ism.Mobility = EComponentMobility.Movable
         ism.SetStaticMesh(self.cylinder_mesh)
         try:
-            ism.set_material(0, ue.load_object(Material, self.GRIDLINE_MATERIAL))
+            ism.set_material(0, ue.load_object(MaterialInterface, self.GRIDLINE_MATERIAL))
         except Exception as e:
             ue.log_warning(f"Gridline material: {e}")
         # After add_actor_root_component, which resets the transform
@@ -1143,6 +1159,22 @@ class UnrealTableRenderer:
 
         def _neg(v):
             return FVector(-v.x, -v.y, -v.z)
+
+        def _boundary(axis, p, indices):
+            """Resizing of the cell before boundary *p* of *axis* (the first
+            cell, from its leading side, for p == 0)."""
+            if not indices:
+                return None
+            if p > 0:
+                return {'axis': axis, 'resize_target_index': indices[p - 1],
+                        'direction': orient[axis]}
+            return {'axis': axis, 'resize_target_index': indices[0],
+                    'direction': _neg(orient[axis]), 'leading': True}
+
+        def _either(*options):
+            """A 3D gridline separates cells along two axes: which one it
+            resizes depends on the view (resize_controller picks)."""
+            return [m for m in options if m is not None] or None
 
         if num_visual_dims == 1:
             axis0_indices = list(table.axes[0].indices)
@@ -1261,7 +1293,7 @@ class UnrealTableRenderer:
                 ue.log(f"Expected gridlines: {(n1+1)*(n2+1)} + {(n0+1)*(n2+1)} + {(n0+1)*(n1+1)} = {(n1+1)*(n2+1) + (n0+1)*(n2+1) + (n0+1)*(n1+1)}")
 
             # Lines parallel to axis 0 (run along row direction, vary over (j, k))
-            # Resize tagging: j>0 => column resize; left edge j==0, k>0 => layer resize
+            # Each resizes the column or the layer it bounds, whichever the view favours
             for j in range(n1 + 1):
                 cum_col = sum(self.cell_height_per_column.get(axis1_indices[k], self.base_cell_spacing)
                            for k in range(min(j, n1)))
@@ -1283,30 +1315,12 @@ class UnrealTableRenderer:
                     line_start = FVector(start_pos.x + shifts.x, start_pos.y + shifts.y, start_pos.z + shifts.z)
                     line_end = FVector(line_start.x + extend.x, line_start.y + extend.y, line_start.z + extend.z)
 
-                    meta = None
-                    if j > 0:
-                        meta = {
-                            'axis': 1,
-                            'resize_target_index': axis1_indices[j - 1],
-                            'direction': orient[1],
-                        }
-                    elif k > 0:
-                        meta = {
-                            'axis': 2,
-                            'resize_target_index': axis2_indices[k - 1],
-                            'direction': orient[2],
-                        }
-                    elif n1 > 0:
-                        # Top-front leading corner — resize first column with inverted direction
-                        meta = {
-                            'axis': 1,
-                            'resize_target_index': axis1_indices[0],
-                            'direction': _neg(orient[1]), 'leading': True,
-                        }
+                    meta = _either(_boundary(1, j, axis1_indices),
+                                   _boundary(2, k, axis2_indices))
                     segments.append(_seg(line_start, line_end, meta))
 
             # Lines parallel to axis 1 (run along column direction, vary over (i, k))
-            # Resize tagging: i>0 => row resize; top edge i==0, k>0 => layer resize
+            # Each resizes the row or the layer it bounds, whichever the view favours
             for i in range(n0 + 1):
                 cum_row = sum(self.cell_width_per_row.get(axis0_indices[k], self.base_cell_spacing)
                            for k in range(min(i, n0)))
@@ -1328,32 +1342,12 @@ class UnrealTableRenderer:
                     line_start = FVector(start_pos.x + shifts.x, start_pos.y + shifts.y, start_pos.z + shifts.z)
                     line_end = FVector(line_start.x + extend.x, line_start.y + extend.y, line_start.z + extend.z)
 
-                    meta = None
-                    if i > 0:
-                        meta = {
-                            'axis': 0,
-                            'resize_target_index': axis0_indices[i - 1],
-                            'direction': orient[0],
-                        }
-                    elif k > 0:
-                        meta = {
-                            'axis': 2,
-                            'resize_target_index': axis2_indices[k - 1],
-                            'direction': orient[2],
-                        }
-                    elif n0 > 0:
-                        # Left-front leading corner — resize first row with inverted direction
-                        meta = {
-                            'axis': 0,
-                            'resize_target_index': axis0_indices[0],
-                            'direction': _neg(orient[0]), 'leading': True,
-                        }
+                    meta = _either(_boundary(0, i, axis0_indices),
+                                   _boundary(2, k, axis2_indices))
                     segments.append(_seg(line_start, line_end, meta))
 
             # Lines parallel to axis 2 (run along layer direction, vary over (i, j))
-            # Convention: top face (i==0, j>0) => column resize; everything else
-            # with i>0 => row resize. (i==0, j==0) skipped — corner is covered by
-            # the axis-0 / axis-1 parallel corner taggings above.
+            # Each resizes the row or the column it bounds, whichever the view favours
             for i in range(n0 + 1):
                 cum_row = sum(self.cell_width_per_row.get(axis0_indices[k], self.base_cell_spacing)
                            for k in range(min(i, n0)))
@@ -1375,19 +1369,8 @@ class UnrealTableRenderer:
                     line_start = FVector(start_pos.x + shifts.x, start_pos.y + shifts.y, start_pos.z + shifts.z)
                     line_end = FVector(line_start.x + extend.x, line_start.y + extend.y, line_start.z + extend.z)
 
-                    meta = None
-                    if i == 0 and j > 0:
-                        meta = {
-                            'axis': 1,
-                            'resize_target_index': axis1_indices[j - 1],
-                            'direction': orient[1],
-                        }
-                    elif i > 0:
-                        meta = {
-                            'axis': 0,
-                            'resize_target_index': axis0_indices[i - 1],
-                            'direction': orient[0],
-                        }
+                    meta = _either(_boundary(0, i, axis0_indices),
+                                   _boundary(1, j, axis1_indices))
                     segments.append(_seg(line_start, line_end, meta))
 
         return segments
@@ -1483,7 +1466,7 @@ class UnrealTableRenderer:
         from .spread_handles import step
         spacing = (spacing_x, spacing_y, spacing_z)
         directions = [self.spread_direction(axis) for axis in range(3)]
-        steps = [step(d, spacing) for d in directions]
+        steps = [step(d, spacing) + gap for d, gap in zip(directions, self.spread_gaps)]
         turned = any(d is not None for d in self.spread_directions)
         base = np.array([base_location.x, base_location.y, base_location.z])
         self.block_offsets = {}

@@ -1,4 +1,7 @@
 import unreal_engine as ue
+import startup_watch               # logs what the game thread does during slow startup
+startup_watch.start()
+startup_watch.mark('import main.py')
 import unreal_engine.classes
 from unreal_engine_tools import *
 import unreal_engine_tools
@@ -44,6 +47,7 @@ ue.log('I am a Python module.')
 class Main:
     # this is called on game start
     def begin_play(self):
+        startup_watch.begin('begin_play: setup')
         ue.log('Begin Play on Main class')
         change_background("white")  # BP_SkySphere with the sun (time-of-day sun position)
         ue.log('Running startup')
@@ -159,15 +163,21 @@ class Main:
             # self.test_cylinder()
             # self.test_text()
 
+            startup_watch.mark('begin_play: test_spawn_all')
             results = test_spawn_all(uobject=self.uobject, input_manager=self.input, tests=['test_cameras', 'test_table', 'test_nd_table', 'test_nd_table_text', 'test_nd_table_spread', 'test_3d_table_resize', 'test_3d_table_5x5x5', 'test_plot', 'test_math_examples', 'test_swaptube', 'test_manim', 'test_ga_graph', 'test_zoom_plot', 'test_latex'])
             print(results)
 
+            startup_watch.mark('begin_play: spawn_icon_balls')
             self.spawn_icon_balls()
 
+        startup_watch.mark('begin_play: post_startup')
         post_startup(self.uobject)
+        startup_watch.census()
+        startup_watch.mark('after begin_play, waiting for first tick')
 
     # this is called at every 'tick'
     def tick(self, delta_time):
+        startup_watch.tick(delta_time)
         # get current location
         location = self.uobject.get_actor_location()
         # increase Z honouring delta_time
@@ -184,6 +194,7 @@ class Main:
 
     def end_play(self, reason):
         ue.log("Ending play")
+        startup_watch.stop()
         import unreal_engine_tools
         unreal_engine_tools.invalidate_world_cache()
         for ticker in unreal_engine_tools.tickers:
