@@ -2,6 +2,12 @@
 
 You can choose the startup map and load mod `.pak` files in the ini files, without command-line arguments.
 
+### How To Add a Custom Map To Starcel
+
+<div class="video">
+<iframe src="https://www.youtube-nocookie.com/embed/4NZD6INI6Xw" title="How To Add a Custom Map To Starcel" allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe>
+</div>
+
 ## Startup map
 
 `Config/DefaultEngine.ini`:

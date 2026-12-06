@@ -13,14 +13,26 @@ Starcel currently runs on **Windows** only. The current release is the Windows n
     python -m starcel install
     ```
 
-3. Run the game, `Documents\Starcel\WindowsNoEditor\Starcel9.exe`.
+3. Run the game, `%USERPROFILE%\Documents\Starcel\WindowsNoEditor\Starcel9.exe`.
 
-Your Python scripts are in `Documents\Starcel\WindowsNoEditor\Starcel9\Content\Scripts`.
+Your Python scripts are in `%USERPROFILE%\Documents\Starcel\WindowsNoEditor\Starcel9\Content\Scripts`.
+
+### How To Download Starcel
+
+<div class="video">
+<iframe src="https://www.youtube-nocookie.com/embed/EsvKKhYkBZI" title="How To Download Starcel" allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe>
+</div>
 
 !!! note "Why Python 3.9?"
     Starcel embeds Python 3.9 through the UnrealEnginePython plugin. Python's C API changed in 3.10, so other versions don't load. Use exactly 3.9.
 
 ## Working from the project files
+
+### How To Download, Run, and Build the Starcel Unreal Project
+
+<div class="video">
+<iframe src="https://www.youtube-nocookie.com/embed/mIhhe1W2S3g" title="How To Download, Run, and Build the Starcel Unreal Project" allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe>
+</div>
 
 The project on GitHub is about 2 GB; check `.gitignore` to see what is left out. The full Unreal project folder is more than 50 GB.
 

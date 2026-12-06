@@ -42,6 +42,8 @@ toggle_window_transparency()     # off: back to the previous background
 
 This only works in the standalone game or a packaged build, not in Play In Editor.
 
+To run Starcel as your desktop wallpaper, see [the window functions](unreal-engine-tools.md#background-and-window) and the video there.
+
 ## Cycling through backgrounds
 
 ```python

@@ -6,6 +6,31 @@
 
 It is meant for content creators, educators, students, hobbyists, developers, spreadsheet users, physicists, engineers and anyone who wants to prototype in Unreal with Python.
 
+## Install
+
+Starcel runs on Windows. You need [Python 3.9](https://www.python.org/downloads/release/python-3913/): add it to PATH and disable the path length limit when the installer asks. Then run:
+
+```powershell
+python -m pip install --upgrade pip
+python -m pip install starcel
+python -m starcel install
+```
+
+| | Where |
+| --- | --- |
+| Starcel executable | `%USERPROFILE%\Documents\Starcel\WindowsNoEditor\Starcel9.exe` |
+| Scripts folder | `%USERPROFILE%\Documents\Starcel\WindowsNoEditor\Starcel9\Content\Scripts` |
+
+### How To Download Starcel
+
+<div class="video">
+<iframe src="https://www.youtube-nocookie.com/embed/EsvKKhYkBZI" title="How To Download Starcel" allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe>
+</div>
+
+More videos and building from source: [Install](getting-started/install.md).
+
+## Your first lines
+
 ```python
 from entity import Entity, color
 

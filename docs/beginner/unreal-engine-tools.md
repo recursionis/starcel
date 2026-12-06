@@ -62,6 +62,12 @@ tex = load_texture_any('C:/pictures/cat.png')   # any image file -> Texture2D
 | `embed_as_desktop_background()` | Run Starcel as your desktop wallpaper |
 | `restore_from_desktop_background()` | Back to a normal window |
 
+### How To Use Starcel as a Custom Windows Wallpaper
+
+<div class="video">
+<iframe src="https://www.youtube-nocookie.com/embed/byRkmwSc0fQ" title="How To Use Starcel as a Custom Windows Wallpaper" allow="accelerometer; clipboard-write; encrypted-media; gyroscope; picture-in-picture; fullscreen" allowfullscreen loading="lazy"></iframe>
+</div>
+
 ## Other
 
 | Function | Does |
