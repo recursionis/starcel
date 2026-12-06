@@ -1,4 +1,6 @@
 import ast
+import contextlib
+import sys
 
 import unreal_engine as ue
 
@@ -43,6 +45,104 @@ def execute_code(code, env):
         return eval(compile(last, '<text3d>', 'eval'), env), None
     except Exception as e:
         return None, e
+
+
+_CLI_NAMES = None
+
+
+def cli_names():
+    """{name: command} of cli.py (ls, cat, git, es...), so cell code can run
+    them: ls('-la'), git.status(), cat('notes.txt').stdout. Names Python
+    already has (sum, dir, id) keep their Python meaning."""
+    global _CLI_NAMES
+    if _CLI_NAMES is None:
+        import builtins
+        try:
+            import cli
+            commands = cli._default_cli
+            _CLI_NAMES = {name: getattr(commands, name) for name in dir(commands)
+                          if not name.startswith('_')
+                          and not hasattr(builtins, name)}
+        except Exception as e:
+            ue.log_warning(f'cli commands not available: {e}')
+            _CLI_NAMES = {}
+    return _CLI_NAMES
+
+
+def cli_result(code, result, printed=False):
+    """What a cell shows for a cli value: a command's output (its errors if
+    it printed nothing else), and the text itself for a bare command name,
+    so a label like 'cat' or 'yes' stays text. With *printed* (the run's
+    print output is shown already) neither shows anything more."""
+    cli = sys.modules.get('cli')
+    if cli is None:
+        return result
+    if printed and isinstance(result, (cli.CommandResult, cli._CommandNode)):
+        return None
+    if isinstance(result, cli.CommandResult):
+        return (result.stdout or result.stderr or '').rstrip('\n')
+    if isinstance(result, cli._CommandNode):
+        return code
+    return result
+
+
+def registered_tables():
+    """{name: Table} of tables registered by name (spawn_table_actor(name=))."""
+    try:
+        from ue_math.nd_table.ndtable import Table
+    except Exception:
+        return {}
+    return dict(Table._global_tables)
+
+
+class _Tee:
+    """stdout that keeps what is printed and still passes it on (the log)."""
+
+    def __init__(self, target):
+        self._target, self._parts = target, []
+
+    def write(self, s):
+        self._parts.append(s)
+        try:
+            return self._target.write(s)
+        except Exception:
+            return len(s)
+
+    def flush(self):
+        try:
+            self._target.flush()
+        except Exception:
+            pass
+
+    def text(self):
+        return ''.join(self._parts)
+
+
+OUTPUT_MAX_LINES = 12
+OUTPUT_MAX_WIDTH = 120
+
+_output_tickers = []    # UEP GCs tickers with no live reference
+
+
+def format_output(printed, result, error):
+    """The text shown under a cell after a run: what it printed, then the
+    last line's value or the error. Long output is cut short."""
+    lines = printed.rstrip('\n').split('\n') if printed.strip() else []
+    if error is not None:
+        where = ''
+        if isinstance(error, SyntaxError) and error.lineno:
+            where = f' (line {error.lineno})'
+            error = error.msg
+            lines.append(f'SyntaxError{where}: {error}')
+        else:
+            lines.append(f'{type(error).__name__}: {error}')
+    elif result is not None:
+        lines.append(repr(result))
+    if len(lines) > OUTPUT_MAX_LINES:
+        n = len(lines) - OUTPUT_MAX_LINES + 1
+        lines = lines[:OUTPUT_MAX_LINES - 1] + [f'... ({n} more lines)']
+    return '\n'.join(l if len(l) <= OUTPUT_MAX_WIDTH
+                     else l[:OUTPUT_MAX_WIDTH - 3] + '...' for l in lines)
 
 
 def is_plain_text(code, error):
@@ -101,6 +201,8 @@ class PyActorText3DExecutor:
         self.table_renderer = None
         self.before = None      # CellState before / after the last formula run
         self.after = None
+        # Text3D under the cell showing print output / value / error
+        self._output_actor = None
 
         # Force tick on regardless of BP defaults — without this the Win32
         # poll never runs and Ctrl+Enter / Shift+Enter silently do nothing.
@@ -293,20 +395,33 @@ class PyActorText3DExecutor:
         # parse as Python rather than spamming SyntaxError warnings.
         try:
             compile(code, '<text3d>', 'exec')
-        except SyntaxError:
+        except SyntaxError as e:
+            # ...but a cell being typed in, or clicked, gets told why
+            if trigger == 'click' or self._has_typing_focus():
+                self._show_output('', None, e)
             return
 
         if self._VERBOSE:
             ue.log(
                 f'PyActorText3DExecutor: running {trigger} on '
                 f'{self._text3d_actor.get_name()}\n{code}')
-        env = {
+        # Shared by every cell (like a notebook kernel) unless turned off in
+        # cell_settings, so a def/import/variable is usable from any cell.
+        import cell_settings
+        env = cell_settings.run_namespace()
+        # Shell commands (ls(), git.status()) and named tables, unless a
+        # cell has defined something with the same name
+        for name, value in cli_names().items():
+            env.setdefault(name, value)
+        env.update(registered_tables())
+        env.update({
+            'cell_settings': cell_settings,
             '__name__': '__main__',
             'ue': ue,
             'self': self,
             'actor': self._text3d_actor,
             'parent': self.uobject,
-        }
+        })
         # Cell names (B3, B3𝒟) read the nearest table, if one is in reach
         try:
             from actors.pyactor_text_cell import nearby_cell_values
@@ -330,12 +445,106 @@ class PyActorText3DExecutor:
         # state to 0 — so snapshot the caret before exec and re-pin it after,
         # leaving the user where they were typing.
         caret = self._snapshot_caret()
-        result, error = execute_code(code, env)
+        printed = _Tee(sys.stdout)
+        with contextlib.redirect_stdout(printed):
+            result, error = execute_code(code, env)
+        # A command already printed its output (shown under the cell)
+        result = cli_result(code, result, printed=True)
         self.last_code, self.last_result, self.last_error = code, result, error
         if error is not None:
-            ue.log_warning(f'PyActorText3DExecutor: exec failed: {error}')
+            ue.log_warning(
+                f'PyActorText3DExecutor: exec failed: '
+                f'{type(error).__name__}: {error}')
+        elif result is not None:
+            ue.log(repr(result))
+        self._show_output(printed.text(), result, error)
         self._restore_caret(caret)
         self._arm_relayout_watch(caret is not None)
+
+    def end_play(self, reason):
+        self._remove_output()
+
+    # ---- Output under the cell ----
+
+    def _has_typing_focus(self):
+        try:
+            from actors.pyactor_text3d import PyActorText3D
+            return PyActorText3D._get_focused() is self._text3d_actor
+        except Exception:
+            return False
+
+    def _show_output(self, printed, result, error):
+        """Show what the run printed, its value, or its error under the cell
+        (a run with nothing to show removes the line)."""
+        import cell_settings
+        text = format_output(printed, result, error) \
+            if cell_settings.show_output else ''
+        if error is not None:
+            try:      # also flash it on screen, in case the line is hidden
+                ue.add_on_screen_debug_message(
+                    0xC311, 5.0, f'{type(error).__name__}: {error}')
+            except Exception:
+                pass
+        if not text:
+            self._remove_output()
+            return
+        try:
+            self._place_output(text, cell_settings.output_scale)
+        except Exception as e:
+            ue.log_warning(f'PyActorText3DExecutor: output display failed: {e}')
+
+    def _remove_output(self):
+        if self._output_actor is not None:
+            try:
+                self._output_actor.actor_destroy()
+            except Exception:
+                pass
+            self._output_actor = None
+
+    def _place_output(self, text, scale):
+        from unreal_engine import FVector
+        from unreal_engine.classes import KismetMathLibrary
+        cell = self._text3d_actor
+        rot = cell.get_actor_rotation()
+        s = cell.get_actor_scale()
+        out = self._output_actor
+        if out is None:
+            from ue_spawn import spawn_text3d
+            out = spawn_text3d(text, location=cell.get_actor_location(),
+                               rotation=rot,
+                               generate_overlap_events=False,
+                               enable_collision=False)
+            if out is None:
+                return
+            try:
+                out.SetActorEnableCollision(False)
+            except Exception:
+                pass
+            self._output_actor = out
+        else:
+            out.get_actor_component(self.TEXT_COMPONENT_NAME).Text = text
+            out.set_actor_rotation(rot)
+        out.SetActorScale3D(FVector(s.x * scale, s.y * scale, s.z * scale))
+        out.set_actor_location(cell.get_actor_location())
+        up = KismetMathLibrary.GetUpVector(rot)
+
+        def below(_dt):
+            # Text3D builds its glyphs after the text changes, so measure
+            # both a moment later and hang the output under the cell.
+            try:
+                if self._output_actor is not out:
+                    return False
+                co, ce = cell.GetActorBounds()
+                oo, oe = out.GetActorBounds()
+                gap = 10.0 * s.z
+                drop = (oo.z + oe.z) - (co.z - ce.z) + gap
+                out.set_actor_location(out.get_actor_location() - up * drop)
+            except Exception as e:
+                ue.log_warning(f'PyActorText3DExecutor: output placement: {e}')
+            return False
+
+        _output_tickers.append(ue.add_ticker(below, 0.05))
+        del _output_tickers[:-16]
 
     def on_focus(self, focused):
         """Called by PyActorGlobalClick when the child gains or loses focus."""

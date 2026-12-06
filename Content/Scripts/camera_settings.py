@@ -140,7 +140,10 @@ def _preset_columns():
     """The starting cameras, from ue_spawn.CAMERA_PRESETS (copied here so
     this works offline)."""
     presets = [
-        ('default',    35.0,  5.6,  36.0,  1000.0),
+        # 'default' matches the drone's own camera at launch: a plain
+        # CameraComponent, 90 deg across (18 mm on a 36 mm sensor), no
+        # depth of field (switched off below).
+        ('default',    18.0,  5.6,  36.0,  1000.0),
         ('cinematic',  24.0,  2.8,  36.0,  800.0),
         ('portrait',   85.0,  1.4,  36.0,  300.0),
         ('telephoto', 135.0,  1.8,  36.0,  500.0),
@@ -160,6 +163,7 @@ def _preset_columns():
             'projection': 0, 'ortho_width': 2000,
             'panini_d': 0, 'panini_s': 0, 'screen_percentage': 100,
         }))
+    columns[0][1]['depth_of_field'] = 0
     panini = columns[5][1]
     panini.update(panini_d=0.5, panini_s=0.05, screen_percentage=150)
     columns.append(('orthographic', dict(columns[0][1], projection=1,

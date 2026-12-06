@@ -1,0 +1,32 @@
+name: docs
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - "docs/**"
+      - "mkdocs.yml"
+      - "Content/Scripts/**/test_*.py"
+      - ".github/workflows/docs.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: |
+            docs
+            mkdocs.yml
+            Content/Scripts
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.x"
+      - run: pip install -r docs/requirements.txt
+      # Builds the site and pushes it to the gh-pages branch.
+      # docs/CNAME is copied into the site, so GitHub Pages serves it at docs.starcel.net.
+      - run: mkdocs gh-deploy --force

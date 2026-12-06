@@ -49,7 +49,7 @@ class Main:
     def begin_play(self):
         startup_watch.begin('begin_play: setup')
         ue.log('Begin Play on Main class')
-        change_background("white")  # BP_SkySphere with the sun (time-of-day sun position)
+        change_background("white_less_emissive")  # BP_SkySphere with the sun (time-of-day sun position)
         ue.log('Running startup')
         startup()
 
@@ -164,7 +164,7 @@ class Main:
             # self.test_text()
 
             startup_watch.mark('begin_play: test_spawn_all')
-            results = test_spawn_all(uobject=self.uobject, input_manager=self.input, tests=['test_cameras', 'test_table', 'test_nd_table', 'test_nd_table_text', 'test_nd_table_spread', 'test_3d_table_resize', 'test_3d_table_5x5x5', 'test_plot', 'test_math_examples', 'test_swaptube', 'test_manim', 'test_ga_graph', 'test_zoom_plot', 'test_latex'])
+            results = test_spawn_all(uobject=self.uobject, input_manager=self.input, tests=['test_table', 'test_nd_table', 'test_nd_table_text', 'test_nd_table_spread', 'test_3d_table_resize', 'test_3d_table_5x5x5', 'test_plot', 'test_math_examples', 'test_swaptube', 'test_manim', 'test_ga_graph', 'test_zoom_plot', 'test_latex'])
             print(results)
 
             startup_watch.mark('begin_play: spawn_icon_balls')
@@ -501,8 +501,8 @@ class Main:
         cylinder = world.actor_spawn(StaticMeshActor)
         cylinder_mesh = ue.load_object(StaticMesh, '/Engine/BasicShapes/Cylinder')
         smc = cylinder.StaticMeshComponent
+        smc.Mobility = EComponentMobility.Movable  # before SetStaticMesh
         smc.SetStaticMesh(cylinder_mesh)
-        smc.Mobility = EComponentMobility.Movable
         transform = FTransform(midpoint, cylinder_rotation, FVector(.1, .1, distance_between_points/100))
         cylinder.set_actor_transform(transform)
         # FTransform().get_matrix() # if needed

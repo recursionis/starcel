@@ -144,8 +144,8 @@ def _spawn(path, loc, rot, sc, label, offset):
         return None
     actor = world.actor_spawn(StaticMeshActor)
     smc = actor.StaticMeshComponent
+    smc.Mobility = EComponentMobility.Movable  # before SetStaticMesh
     smc.SetStaticMesh(mesh)
-    smc.Mobility = EComponentMobility.Movable
     actor.SetActorEnableCollision(True)
     actor.set_actor_transform(FTransform(loc, rot, sc))
     actor.set_actor_label(label)
@@ -314,9 +314,9 @@ def test_gizmos(location=None):
 
     # target cylinder
     target = world.actor_spawn(StaticMeshActor)
+    target.StaticMeshComponent.Mobility = EComponentMobility.Movable  # before SetStaticMesh
     target.StaticMeshComponent.SetStaticMesh(
         ue.load_object(StaticMesh, '/Engine/BasicShapes/Cylinder'))
-    target.StaticMeshComponent.Mobility = EComponentMobility.Movable
     target.set_actor_transform(
         FTransform(location, FRotator(0, 0, 0), FVector(0.5, 0.5, 1.0)))
     target.set_actor_label("GizmoTarget")

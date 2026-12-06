@@ -35,6 +35,9 @@ Default Y spans (full-suite layout — see ``_TEST_Y_SPAN``):
   manim          3000  (manim scenes, click the spheres; manim_render/examples.py)
   ga_graph       3600  (ganja.js examples in ga_graph.py)
   latex          2000  (formulas as solid 3D characters, click to edit)
+  entity         1600  (Ursina-style Entity: shapes, colours, model file, text)
+  change_background 200 (every background mode, then the one before)
+  camera_settings 2600 (the camera settings table, C cycles its cameras)
   file_explorer  3500  (21 rows × 120 cell_spacing)
   3d             2000  (drag row/col/layer gridlines)
   3d_object       800  (Duck.glb → GLTFImporter plugin → spawn StaticMeshActor)
@@ -392,6 +395,9 @@ _TEST_Y_SPAN = {
     'test_swaptube':       5400,   # 9 plots × 600 stride, each 400 wide
     'test_manim':          3000,   # 4 columns × 700 stride, each 570 wide + its sphere
     'test_latex':          2000,   # 2 columns x 1000
+    'test_entity':         1600,   # 6 entities, 2 m apart from +1 m, duck at +10 m
+    'test_change_background': 200, # nothing spawned, the sky changes
+    'test_camera_settings': 2600,  # the camera settings table, columns along +Y
     'test_ga_graph':       3600,   # 5 graphs, 600 stride, first one centered at +300
     'test_file_explorer':  3500,   # 21 rows × 120 cell_spacing = 2520 actual
     'test_3d_table_resize': 2000,  # 3x3x3 cells (~300) + axis labels can extend past 1000
@@ -1898,6 +1904,122 @@ LATEX_EXAMPLES = [
 ]
 
 
+# Entity: Ursina-style spawning (entity.py). Its x is Unreal's Y in metres,
+# so base_y / 100 is the start of the band; y is up, z is forward.
+
+def test_entity(base_y=0):
+    """Spawn entities the Ursina way and change them after they spawn:
+    shapes with colours, origin and colliders, a translucent sphere, a 3D
+    model file and 3D text, then move and repaint one."""
+    from entity import Entity, color
+
+    x0 = base_y / 100 + 1           # metres, the start of this test's band
+    results = {}
+
+    def spawn(name, **kwargs):
+        e, t0 = None, time.monotonic()
+        try:
+            e = Entity(**kwargs)
+        except Exception as ex:
+            _log_exception(f'entity_{name}', ex)
+        results.update(_result(f'entity_{name}', e.actor if e else None,
+                               inputs=kwargs, elapsed=time.monotonic() - t0))
+        return e
+
+    spawn('cube', model='cube', color=color.magenta, x=x0, y=1,
+          origin=(0, -.5), collider='box')
+    spawn('sphere', model='sphere', color=color.azure.with_alpha(.4),
+          x=x0 + 2, y=1.5)
+    spawn('cylinder', model='cylinder', color=color.hsv(30, .8, 1),
+          x=x0 + 4, y=1, scale=(.5, 2, .5))
+    spawn('text3d', model='text3d', text='Entity', x=x0 + 6, y=2)
+    if os.path.isfile(_DUCK_GLB):
+        spawn('glb', model=_DUCK_GLB, x=x0 + 9, y=1, scale=.1)
+    else:
+        results.update(_skip('entity_glb', f'not found: {_DUCK_GLB}'))
+
+    # Every argument is also an attribute
+    e = spawn('changed', model='cube', color='red', x=x0 + 12, y=1)
+    if e is not None:
+        ok = None
+        try:
+            e.y += 1
+            e.rotation_y = 45
+            e.scale = .5
+            e.color = '#ff8000'
+            if abs(e.y - 2) < 1e-3 and abs(e.rotation_y - 45) < 1e-3:
+                ok = e.actor
+            else:
+                _log(f'  entity_changed: y={e.y}, rotation_y={e.rotation_y}')
+        except Exception as ex:
+            _log_exception('entity_changed/set', ex)
+        results.update(_result('entity_attributes', ok,
+                               expected='y == 2 and rotation_y == 45'))
+    return results
+
+
+# change_background (unreal_engine_tools.py), then back to the one before
+
+def test_change_background(base_y=0):
+    """Switch through the backgrounds, then go back to the one that was set.
+    Each one is applied at once, so this mostly checks that every mode finds
+    its actors; watch the sky flicker while it runs."""
+    import unreal_engine_tools as tools
+    from unreal_engine_tools import change_background, find_actor
+
+    if find_actor('SkyLight5') is None:
+        return _skip('change_background', 'this map has no background actors')
+
+    before = tools._background_before_transparent
+    modes = [('white', 'file://'), ('black', 'file://'),
+             ('white_no_bloom', 'file://'), ('stars', 'file://'),
+             ('sky', 'file://'), ('sky_no_time', 'file://')]
+    picture = os.path.abspath(os.path.join(
+        ue.get_content_dir(), '..', 'Images', 'starball.png'))
+    if os.path.isfile(picture):
+        modes.append(('image', picture))
+
+    results = {}
+    try:
+        for background, path in modes:
+            t0, ok = time.monotonic(), None
+            try:
+                change_background(background, path=path)
+                if tools._background_before_transparent[0] == background:
+                    ok = background
+            except Exception as e:
+                _log_exception(f'background_{background}', e)
+            results.update(_result(f'background_{background}', ok,
+                                   inputs={'path': path},
+                                   elapsed=time.monotonic() - t0))
+    finally:
+        change_background(*before)
+        _log(f'  background restored to {before[0]}')
+    return results
+
+
+# camera_settings (camera_settings.py)
+
+def test_camera_settings(base_y=0):
+    """Spawn the camera settings table: a column per camera, C cycles them.
+    Replaces a camera settings table spawned before."""
+    from camera_settings import camera_settings, cameras, CONTROLLER
+
+    t0, actor, extra = time.monotonic(), None, ''
+    try:
+        extra = camera_settings(location=FVector(0, base_y + 100, 1400))
+        actor = CONTROLLER.actor
+        names = [name for name, _ in cameras(CONTROLLER.table)]
+        _log(f'  cameras: {names}')
+        if not names:
+            actor, extra = None, 'the table has no cameras'
+    except Exception as e:
+        _log_exception('camera_settings', e)
+    return _result('camera_settings', actor, extra=extra,
+                   expected='a table with at least one camera column',
+                   elapsed=time.monotonic() - t0)
+
+
 # Aggregator
 
 def test_spawn_all(uobject=None, input_manager=None, tests=None):
@@ -1978,6 +2100,9 @@ def test_spawn_all(uobject=None, input_manager=None, tests=None):
         ('test_ga_graph',       test_ga_graph),
         ('test_zoom_plot',      test_zoom_plot),
         ('test_latex',          test_latex),
+        ('test_entity',         test_entity),
+        ('test_change_background', test_change_background),
+        ('test_camera_settings', test_camera_settings),
         ('test_file_explorer',  test_file_explorer),
         ('test_3d_table_resize', test_3d_table_resize),
         ('test_3d_table_5x5x5', test_3d_table_5x5x5),

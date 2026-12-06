@@ -39,6 +39,7 @@ class PyActorTable:
     auto_size = True
     editable = True
     table = None
+    table_name = None   # registers the table under this name (prices.A1)
 
     def begin_play(self):
         self.renderer = None
@@ -53,10 +54,23 @@ class PyActorTable:
 
     def set_table(self, table, render=True):
         """Swap in a new Table and (optionally) re-render immediately."""
+        from ue_math.nd_table.ndtable import register_table, unregister_table
+        if self.table_name:
+            # Formulas and cells reach it by name: =prices.A1, prices['A1']
+            unregister_table(self.table_name, getattr(self, '_table', None))
+            try:
+                register_table(self.table_name, table)
+            except ValueError as e:
+                ue.log_warning(f'PyActorTable: {e}')
         self._table = table
         self.table = table
         if render:
             self._render()
+
+    def end_play(self, reason):
+        if self.table_name:
+            from ue_math.nd_table.ndtable import unregister_table
+            unregister_table(self.table_name, getattr(self, '_table', None))
 
     def save(self, file=None):
         """Save the table to a Zarr file and return its path.

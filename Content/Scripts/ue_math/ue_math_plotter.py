@@ -115,15 +115,13 @@ Debug:
     debug=True                  # [Plotter] summary per operation
     advanced_debug=True         # [Plotter++] full arrays, timing, GA tables
 
-TODO (performance — see UnrealActorFactory docstring for the full plan):
-    Every primitive (gridline cylinder, and in the modes that use them triangle
-    plane, sphere-line edge, sphere-mode vertex) is a standalone
-    StaticMeshActor spawned via world.actor_spawn(). In those modes a 32-res
-    surface = 1000+ actors per plot.
-    These should be replaced with a single InstancedStaticMeshComponent
-    per mesh type (Plane, Cylinder, Sphere) under ONE parent actor per
-    plot, using PerInstanceSMData + FTransform.get_matrix() — same pattern
-    as the commented-out lattice draft in main.test_cylinder.
+Performance:
+    Cylinders, spheres and planes (gridlines, axes, arrows, points, and the
+    'triangles' / 'spheres' / 'sphere_lines' mesh modes) are instances in one
+    actor per plot, an InstancedStaticMeshComponent per mesh and colour
+    (plot_components.ShapeInstances), not an actor each.
+    UnrealActorFactory(..., instanced=False) spawns an actor per shape, for
+    callers that glow, move or click single shapes.
 """
 
 from __future__ import annotations
@@ -637,53 +635,38 @@ class UnrealActorFactory:
     Low-level Unreal spawning. All UE API calls live here.
     Every method is a no-op (with a print) when UE is not available.
 
-    ─────────────────────────────────────────────────────────────────────────
-    TODO: PERFORMANCE — replace world.actor_spawn(StaticMeshActor) with
-    InstancedStaticMeshComponent instances.
-    ─────────────────────────────────────────────────────────────────────────
-    Every gridline, mesh triangle, sphere-node, and sphere-line cylinder
-    currently calls `world.actor_spawn(StaticMeshActor)` which creates a
-    full Actor + MID + scene proxy per primitive.  At resolution=32 a single
-    surface is ~1000 triangle planes + another ~1000 edge cylinders — that
-    is 1000s of UObjects, draw calls and transform updates per plot.
+    Cylinders, spheres and triangle planes are instances: one actor per
+    plot (plot_components.ShapeInstances) with an InstancedStaticMeshComponent
+    per static mesh and colour, so a 32-res surface in 'sphere_lines' mode is
+    one actor (a component per colour) instead of 2000+ StaticMeshActors.
+    spawn_cylinder / spawn_sphere then return an Instance, not an actor.
 
-    The correct approach (see main.test_cylinder + the commented-out lattice
-    draft above it) is ONE parent actor per plot with a single
-    InstancedStaticMeshComponent per mesh type:
+    instanced=False spawns a StaticMeshActor per shape instead (and sets
+    _last_mid), for callers that glow, move or click single shapes.
 
-        new_actor = world.actor_spawn(Actor)
-        new_actor.add_actor_root_component(InstancedStaticMeshComponent, 'Root')
-        isc = new_actor.get_component_by_type(InstancedStaticMeshComponent)
-        isc.StaticMesh = ue.load_object(StaticMesh, '/Engine/BasicShapes/Cylinder')
-        isc.PerInstanceSMData = [
-            InstancedStaticMeshInstanceData(
-                Transform=FTransform(loc_i, rot_i, scale_i).get_matrix())
-            for each edge i
-        ]
-        # Re-fetch the component after PerInstanceSMData is assigned — the
-        # old instance is garbage-collected:
-        isc = new_actor.get_component_by_type(InstancedStaticMeshComponent)
-
-    Three ISCs total would replace every spawn in this factory:
-        • triangles   → InstancedStaticMeshComponent of /Engine/BasicShapes/Plane
-        • sphere_lines→ ISC of Cylinder + ISC of Sphere
-        • grid/axes   → another Cylinder ISC (or share the lines one)
-
-    Until that refactor lands, every mesh_mode is O(N) actor_spawn() calls,
-    and clear() has to destroy each one individually.
-    ─────────────────────────────────────────────────────────────────────────
+    seal() starts a new instance actor: plot_interact keeps the chrome
+    (frame, labels) and the content (redrawn for each view) in different
+    actors, which it moves apart.
     """
 
     TRANSLUCENT_MATERIAL = '/Game/Materials/M_Color_Translucent.M_Color_Translucent'
+    CYLINDER = '/Engine/BasicShapes/Cylinder.Cylinder'
+    PLANE = '/Engine/BasicShapes/Plane.Plane'
 
     def __init__(self,
                  world,
                  origin: FVector = None,
                  debug: bool = False,
-                 advanced_debug: bool = False):
+                 advanced_debug: bool = False,
+                 instanced: bool = True):
         self.world = world
         self.origin = origin or FVector(0,0,0)
         self._spawned: List[Any] = []
+        # cylinders, spheres and planes as instances (see the docstring)
+        self.instanced = instanced
+        self._shapes = pc.ShapeInstances(self)
+        # what the latest spawn_* made, for _track_part: an Instance, or a MID
+        self._last_part = None
         # (polyline, radius) of every line drawn, relative to origin: what
         # plot_grab can grab the plot by
         self.lines: List[Tuple[np.ndarray, float]] = []
@@ -770,10 +753,16 @@ class UnrealActorFactory:
             lo, hi = np.minimum(lo, self.extent[0]), np.maximum(hi, self.extent[1])
         self.extent = (lo, hi)
 
+    def seal(self):
+        """Put further shapes in a new instance actor."""
+        if self._shapes.actor is not None:
+            self._shapes = pc.ShapeInstances(self)
+
     def reset_batches(self):
         """Forget what further drawing would be added to. The caller destroys
         the actors."""
         self._sections = pc.SectionMesh(self)
+        self._shapes = pc.ShapeInstances(self)
         self._glb_batch.clear()
         self._glb_recolorable.clear()
         self.meshes.clear()
@@ -824,18 +813,22 @@ class UnrealActorFactory:
 
         rot = KismetMathLibrary.FindLookAtRotation(wp0, wp1)
         rot.pitch += 90   # Cylinder.Cylinder points up the Z axis by default
+        size = FVector(radius / 50.0, radius / 50.0, distance / 100.0)
+        if self.instanced:
+            return self._add_shape(
+                self.CYLINDER,
+                FTransform(FVector((p0.x + p1.x) / 2, (p0.y + p1.y) / 2,
+                                   (p0.z + p1.z) / 2), rot, size),
+                color, opacity, 'cylinder')
 
         try:
             actor = self.world.actor_spawn(StaticMeshActor)
             smc = actor.StaticMeshComponent
-            mesh = ue.load_object(StaticMesh, '/Engine/BasicShapes/Cylinder.Cylinder')
+            mesh = ue.load_object(StaticMesh, self.CYLINDER)
             smc.Mobility = EComponentMobility.Movable  # before SetStaticMesh
             smc.SetStaticMesh(mesh)
-            actor.set_actor_transform(FTransform(
-                midpoint,
-                rot,
-                FVector(radius / 50.0, radius / 50.0, distance / 100.0)))
-            self._apply_color(smc, color, opacity)
+            actor.set_actor_transform(FTransform(midpoint, rot, size))
+            self._last_part = self._apply_color(smc, color, opacity)
             self._spawned.append(actor)
             return actor
         except Exception as e:
@@ -855,8 +848,13 @@ class UnrealActorFactory:
             return None
         self.note_extent(at)
         self.points.append(self._drawn(np.array(at, dtype=float), radius, color))
-        p = FVector(pos.x+self.origin.x, pos.y+self.origin.y, pos.z+self.origin.z)
         s = radius/50.0
+        if self.instanced:
+            return self._add_shape(
+                self.point_mesh,
+                FTransform(FVector(*at), FRotator(0,0,0), FVector(s,s,s)),
+                color, opacity, 'point_mesh')
+        p = FVector(pos.x+self.origin.x, pos.y+self.origin.y, pos.z+self.origin.z)
         try:
             actor = self.world.actor_spawn(StaticMeshActor)
             smc = actor.StaticMeshComponent
@@ -864,11 +862,21 @@ class UnrealActorFactory:
             smc.Mobility = EComponentMobility.Movable  # before SetStaticMesh
             smc.SetStaticMesh(mesh)
             actor.set_actor_transform(FTransform(p, FRotator(0,0,0), FVector(s,s,s)))
-            self._apply_color(smc, color, opacity)
+            self._last_part = self._apply_color(smc, color, opacity)
             self._spawned.append(actor)
             return actor
         except Exception as e:
             if self.debug: print(f"{_P}point_mesh error: {e}")
+            return None
+
+    def _add_shape(self, path, transform, color, opacity, what):
+        """Add an instance of *path* (transform relative to self.origin)."""
+        self._last_mid = self._last_part = None
+        try:
+            self._last_part = self._shapes.add(path, transform, color, opacity)
+            return self._last_part
+        except Exception as e:
+            if self.debug: print(f"{_P}{what} error: {e}")
             return None
 
     # Arrow
@@ -940,15 +948,17 @@ class UnrealActorFactory:
         return tuple(float(c) for c in mesh.colors[list(ids)].mean(axis=0))
 
     def _track_part(self, mesh: MeshData, ids: Tuple):
-        if mesh.recolorable and self._last_mid is not None:
-            mesh.parts.append((self._last_mid, ids))
+        if mesh.recolorable and self._last_part is not None:
+            mesh.parts.append((self._last_part, ids))
 
     def _proc_mesh_triangles(self, mesh: MeshData, color: Tuple,
                              opacity: float = 1.0) -> Optional[Any]:
-        """Per-triangle tilted Plane actors."""
+        """Per-triangle tilted Planes: instances, or actors when
+        self.instanced is False."""
         verts = mesh.vertices
         faces = mesh.indices
-        plane_mesh = ue.load_object(StaticMesh, '/Engine/BasicShapes/Plane.Plane')
+        plane_mesh = (None if self.instanced else
+                      ue.load_object(StaticMesh, self.PLANE))
         actors_ok = 0
 
         for face in faces:
@@ -956,9 +966,9 @@ class UnrealActorFactory:
                 i0, i1, i2 = int(face[0]), int(face[1]), int(face[2])
                 v0 = verts[i0];  v1 = verts[i1];  v2 = verts[i2]
 
-                cx = (v0[0]+v1[0]+v2[0])/3 + self.origin.x
-                cy = (v0[1]+v1[1]+v2[1])/3 + self.origin.y
-                cz = (v0[2]+v1[2]+v2[2])/3 + self.origin.z
+                cx = (v0[0]+v1[0]+v2[0])/3
+                cy = (v0[1]+v1[1]+v2[1])/3
+                cz = (v0[2]+v1[2]+v2[2])/3
 
                 e1 = (v1[0]-v0[0], v1[1]-v0[1], v1[2]-v0[2])
                 e2 = (v2[0]-v0[0], v2[1]-v0[1], v2[2]-v0[2])
@@ -976,17 +986,28 @@ class UnrealActorFactory:
                 pitch = math.degrees(math.atan2(
                     math.sqrt(nx*nx + ny*ny), nz)) - 90
                 yaw = math.degrees(math.atan2(ny, nx))
+                ids = (i0, i1, i2)
+                part_color = self._part_color(mesh, ids, color)
+
+                if self.instanced:
+                    if self._add_shape(self.PLANE, FTransform(
+                            FVector(cx, cy, cz), FRotator(pitch, yaw, 0),
+                            FVector(scale, scale, scale)),
+                            part_color, opacity, 'quad') is not None:
+                        self._track_part(mesh, ids)
+                        actors_ok += 1
+                    continue
 
                 actor = self.world.actor_spawn(StaticMeshActor)
                 smc = actor.StaticMeshComponent
                 smc.Mobility = EComponentMobility.Movable  # before SetStaticMesh
                 smc.SetStaticMesh(plane_mesh)
                 actor.set_actor_transform(FTransform(
-                    FVector(cx, cy, cz),
+                    FVector(cx + self.origin.x, cy + self.origin.y,
+                            cz + self.origin.z),
                     FRotator(pitch, yaw, 0),
                     FVector(scale, scale, scale)))
-                ids = (i0, i1, i2)
-                self._apply_color(smc, self._part_color(mesh, ids, color), opacity)
+                self._last_part = self._apply_color(smc, part_color, opacity)
                 self._track_part(mesh, ids)
                 self._spawned.append(actor)
                 actors_ok += 1
@@ -1169,11 +1190,18 @@ class UnrealActorFactory:
     def refresh_colors(self, meshes: List[MeshData], fallback: List[Tuple]):
         """Push changed mesh.colors / mesh.texture to the spawned actors.
         fallback: each mesh's solid colour, used where colors is None."""
+        shapes = {}         # id(ShapeInstances) -> (it, [(Instance, colour)])
         for mesh, color in zip(meshes, fallback):
-            for mid, ids in mesh.parts:
+            for part, ids in mesh.parts:
                 c = self._part_color(mesh, ids, color)
-                mid.set_material_vector_parameter(
+                if isinstance(part, pc.Instance):
+                    shapes.setdefault(id(part.batch), (part.batch, []))[1].append(
+                        (part, c))
+                    continue
+                part.set_material_vector_parameter(
                     'Color', FVector(float(c[0]), float(c[1]), float(c[2])))
+        for batch, changes in shapes.values():
+            batch.recolor(changes)
         self._sections.refresh(meshes, fallback)
         changed = {id(m) for m in meshes}
         for mesh, _, tex in self._live_images:
@@ -2279,6 +2307,7 @@ class MathPlotter(PlotInteraction):
             self.factory.flush_glb()        # drawn by hand before
         except Exception as e:
             print(f"{_P}ERROR spawning glb: {e}")
+        self.factory.seal()                 # shapes drawn by hand stay apart
         first = len(self.factory._spawned)
         self._draw_content()
         if UE_AVAILABLE and self.world:

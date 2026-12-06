@@ -29,6 +29,7 @@ Needs a game world that is ticking: materials are only drawn once BeginPlay has
 run, and their material takes some seconds to compile the first time.
 """
 
+import inspect
 import math
 import os
 import sys
@@ -437,6 +438,106 @@ class PastedGraphs(unittest.TestCase):
                 self.assertEqual(got + (sum(p.closed for p in pr),), want)
 
 
+class MoreGanjaExamples(unittest.TestCase):
+    """Rigid body, rotor estimation, two robots and reflections: no reference
+    numbers from ganja.js, so checked against what the geometry has to satisfy."""
+
+    def subjects(self, make, t):
+        clock = [t]
+        alg, subjects, opts = make(clock=lambda: clock[0])
+        return alg, subjects, opts, clock
+
+    def test_delta_robot_keeps_its_lengths(self):
+        alg, subjects, opts, clock = self.subjects(ga_graph.cga3d_delta_robot, 0)
+        m = Model(alg, ga_graph._options(opts))
+        for t in (0.0, 1.7, 3.3, 7.9):
+            clock[0] = t
+            bars = [x for x in subjects[0]() if isinstance(x, list) and len(x) == 2]
+            lengths = [np.linalg.norm(m.position(a) - m.position(b)) for a, b in bars]
+            np.testing.assert_allclose(lengths, [.5] * 3 + [.8] * 3, atol=1e-6)
+
+    def test_spherical_robot_elbows_on_the_sphere(self):
+        alg, subjects, opts, clock = self.subjects(ga_graph.cga3d_spherical_robot, 0)
+        m = Model(alg, ga_graph._options(opts))
+        seen = []
+        for t in (0.0, 2.2, 5.0):
+            clock[0] = t
+            arms = [x for x in subjects[0]() if isinstance(x, list) and len(x) == 3][1:]
+            centre = m.position(arms[0][2])
+            for elbow, end, _ in arms:
+                e = m.position(elbow)
+                self.assertAlmostEqual(np.linalg.norm(e - centre), np.linalg.norm(
+                    m.position(arms[0][1]) - centre), 6)
+                self.assertAlmostEqual(np.linalg.norm(e - m.position(end)), .745356, 5)
+            seen.append(m.position(arms[0][0]))
+        self.assertGreater(np.linalg.norm(seen[0] - seen[1]), .05)
+
+    def test_point_pairs_as_lines(self):
+        alg, subjects, opts, clock = self.subjects(ga_graph.cga3d_spherical_robot, 1)
+        items = subjects[0]()
+        on = draw(alg, *items, **opts)
+        off = draw(alg, *items, **{**opts, 'useUnnaturalLineDisplayForPointPairs': False})
+        # T0, and up_centre ^ endpoint
+        self.assertEqual(sum(p.kind == 'segment' for p in on),
+                         sum(p.kind == 'segment' for p in off) + 2)
+
+    def test_rotor_estimation_finds_the_rotor(self):
+        solve = ga_graph.estimate_rotor(seed=5)
+        self.assertLess(solve['cost'], 1e-12)
+        alg, subjects, opts = ga_graph.pga3d_rotor_estimation(seed=5)
+        m = Model(alg, ga_graph._options(opts))
+        B, trails = subjects[32:62], subjects[64:]
+        self.assertEqual(len(trails), 30)
+        for trail, b in zip(trails, B):
+            np.testing.assert_allclose(m.position(trail(1.0)), m.position(b), atol=1e-9)
+
+    def test_rigid_body_moves_and_stays_rigid(self):
+        alg, subjects, opts, clock = self.subjects(ga_graph.pga3d_rigid_body, 0)
+        m = Model(alg, ga_graph._options(opts))
+        first = None
+        for t in (0.0, 2.0, 4.0):
+            clock[0] = t
+            faces = subjects[0]()[1:]
+            self.assertEqual(len(faces), 12)
+            v = np.array([m.position(p) for p in faces[0]])
+            if first is None:
+                first = v
+            # the same triangle: rigid
+            np.testing.assert_allclose(np.linalg.norm(v[1:] - v[0], axis=1),
+                                       np.linalg.norm(first[1:] - first[0], axis=1), atol=1e-6)
+        self.assertGreater(np.abs(v - first).max(), .1)
+        motor = subjects[0].state[0]
+        self.assertAlmostEqual(dict((motor * ~motor).items())[0], 1.0, 9)
+
+    def test_reflections(self):
+        alg, versors = ga_graph._reflection_versors()
+        pts, img = ga_graph.versor_cloud(versors['identity'], 50)
+        np.testing.assert_allclose(img, pts, atol=1e-9)
+        self.assertTrue((np.abs(pts) <= 2).all())
+        pts, img = ga_graph.versor_cloud(versors['plane'], 50)    # z = 0
+        np.testing.assert_allclose(img, pts * [1, 1, -1], atol=1e-9)
+        pts, img = ga_graph.versor_cloud(versors['sphere'], 50)   # unit sphere
+        np.testing.assert_allclose(img, pts / (pts * pts).sum(1)[:, None], atol=1e-9)
+        for name in ga_graph.REFLECTIONS:
+            alg, subjects, opts, _ = self.subjects(
+                lambda clock: ga_graph.cga3d_reflections(clock, reflection=name, n=80), .3)
+            pr = draw(alg, *subjects, **opts)
+            self.assertEqual(pr[0].text, 'identity' if name == 'identity'
+                             else 'reflection in a ' + name)
+            self.assertGreater(sum(p.kind == 'point' for p in pr), 60, name)
+
+    def test_point_array_fast_path_matches(self):
+        pts = np.random.default_rng(1).random((3, 20))
+        cloud = up(C3, *pts)
+        fast = draw(C3, cloud, conformal=True)
+        slow = [p for x in cloud for p in draw(C3, x, conformal=True)]
+        self.assertEqual(len(fast), 20)
+        np.testing.assert_allclose([p.pts[0] for p in fast], [p.pts[0] for p in slow])
+        np.testing.assert_allclose([p.pts[0] for p in fast], pts.T, atol=1e-9)
+        spheres = cloud - 0.1 * inf(C3)
+        self.assertIsNone(Model(C3, ga_graph._options({})).point_array(spheres))
+
+
 class Vec:
     def __init__(self, x=0, y=0, z=0): self.x, self.y, self.z = x, y, z
 
@@ -620,7 +721,7 @@ class View(unittest.TestCase):
         """Cesium moves the world's origin to a camera that is far away."""
         for name, make in ga_graph.EXAMPLES.items():
             alg, subjects, opts = make()
-            if name == 'pga3d_distances_and_angles':
+            if 'clock' in inspect.signature(make).parameters:   # animated: hold still
                 alg, subjects, opts = make(clock=lambda: 1.2)
             g = self.view(alg, *subjects, **opts)
             before = [a.loc for a in g.factory._spawned]
@@ -854,8 +955,16 @@ class View(unittest.TestCase):
         g.rotate(.5, .5)
         np.testing.assert_array_equal(g.prims[0].pts, at)
 
-    def test_graphs_do_not_move_when_dragged(self):
+    def test_3d_graphs_turn_by_default(self):
         g, m = self.view(P3, pt3(0, 0, 1)), ga_graph.Mouse()
+        self.aim_world(g, m, (0, 60, 60), True)
+        self.aim_world(g, m, (0, 100, 60), True)
+        self.assertIs(m.turning, g)
+        self.assertFalse(np.allclose(g.model.turn, np.eye(3)))
+
+    def test_graphs_do_not_move_when_turning_is_off(self):
+        g, m = self.view(P3, pt3(0, 0, 1)), ga_graph.Mouse()
+        m.TURNS = False
         self.aim_world(g, m, (0, 60, 60), True)
         self.aim_world(g, m, (0, 100, 60), True)
         self.assertIsNone(m.turning)
@@ -1113,7 +1222,7 @@ class Camera:
             DirectionalLight, KismetRenderingLibrary, SceneCapture2D)
         from ue_math.ue_math_plotter import UnrealActorFactory
         x, y, z = LOCATION
-        self.factory = UnrealActorFactory(world, FVector(x, y, z))
+        self.factory = UnrealActorFactory(world, FVector(x, y, z), instanced=False)
         self.actors = []
         for yaw, pitch in ((0, -35), (40, -20), (-40, -20)):
             self.actors.append(world.actor_spawn(

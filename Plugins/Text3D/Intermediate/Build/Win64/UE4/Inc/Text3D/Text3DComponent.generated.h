@@ -21,6 +21,12 @@ class UFont;
 #define Starcel9_Plugins_Text3D_Source_Text3D_Public_Text3DComponent_h_34_SPARSE_DATA
 #define Starcel9_Plugins_Text3D_Source_Text3D_Public_Text3DComponent_h_34_RPC_WRAPPERS \
  \
+	DECLARE_FUNCTION(execClearCharacterStyles); \
+	DECLARE_FUNCTION(execRemoveCharacterStyles); \
+	DECLARE_FUNCTION(execInsertCharacterStyles); \
+	DECLARE_FUNCTION(execHasCharacterStyle); \
+	DECLARE_FUNCTION(execGetCharacterStyle); \
+	DECLARE_FUNCTION(execSetCharacterStyle); \
 	DECLARE_FUNCTION(execSetFreeze); \
 	DECLARE_FUNCTION(execSetScaleProportionally); \
 	DECLARE_FUNCTION(execSetMaxHeight); \
@@ -47,6 +53,12 @@ class UFont;
 
 #define Starcel9_Plugins_Text3D_Source_Text3D_Public_Text3DComponent_h_34_RPC_WRAPPERS_NO_PURE_DECLS \
  \
+	DECLARE_FUNCTION(execClearCharacterStyles); \
+	DECLARE_FUNCTION(execRemoveCharacterStyles); \
+	DECLARE_FUNCTION(execInsertCharacterStyles); \
+	DECLARE_FUNCTION(execHasCharacterStyle); \
+	DECLARE_FUNCTION(execGetCharacterStyle); \
+	DECLARE_FUNCTION(execSetCharacterStyle); \
 	DECLARE_FUNCTION(execSetFreeze); \
 	DECLARE_FUNCTION(execSetScaleProportionally); \
 	DECLARE_FUNCTION(execSetMaxHeight); \
@@ -116,7 +128,8 @@ public: \
 #define Starcel9_Plugins_Text3D_Source_Text3D_Public_Text3DComponent_h_34_PRIVATE_PROPERTY_OFFSET \
 	FORCEINLINE static uint32 __PPO__TextRoot() { return STRUCT_OFFSET(UText3DComponent, TextRoot); } \
 	FORCEINLINE static uint32 __PPO__CharacterKernings() { return STRUCT_OFFSET(UText3DComponent, CharacterKernings); } \
-	FORCEINLINE static uint32 __PPO__CharacterMeshes() { return STRUCT_OFFSET(UText3DComponent, CharacterMeshes); }
+	FORCEINLINE static uint32 __PPO__CharacterMeshes() { return STRUCT_OFFSET(UText3DComponent, CharacterMeshes); } \
+	FORCEINLINE static uint32 __PPO__UnderlineMeshes() { return STRUCT_OFFSET(UText3DComponent, UnderlineMeshes); }
 
 
 #define Starcel9_Plugins_Text3D_Source_Text3D_Public_Text3DComponent_h_31_PROLOG

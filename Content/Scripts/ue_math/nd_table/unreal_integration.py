@@ -702,10 +702,14 @@ class UnrealTableRenderer:
 
     @staticmethod
     def _execute(code, data, actor) -> CodeResult:
-        from actors.pyactor_text3d_executor import execute_code, is_plain_text
+        from actors.pyactor_text3d_executor import (
+            execute_code, is_plain_text, cli_names, cli_result)
 
-        env = {'__name__': '__main__', 'ue': ue, 'np': np, 'actor': actor,
-               'cell': data, 'table': data.table}
+        # Shell commands (ls(), git.status()) and named tables first, so
+        # the names below win
+        env = {**cli_names(), **Table._global_tables}
+        env.update({'__name__': '__main__', 'ue': ue, 'np': np,
+                    'actor': actor, 'cell': data, 'table': data.table})
         for name, ref in data.table.refs_in(code).items():
             if ref != data.index:
                 try:
@@ -720,7 +724,7 @@ class UnrealTableRenderer:
                 ue.log_warning(f"camera_settings not available: {e}")
         result, error = execute_code(code, env)
         if error is None:
-            return CodeResult(code, result)
+            return CodeResult(code, cli_result(code, result))
         if is_plain_text(code, error):
             return CodeResult(code, code)
         return CodeResult(code, error=f"{type(error).__name__}: {error}")

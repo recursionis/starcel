@@ -496,8 +496,8 @@ class Main:
         cylinder = world.actor_spawn(StaticMeshActor)
         cylinder_mesh = ue.load_object(StaticMesh, '/Engine/BasicShapes/Cylinder')
         smc = cylinder.StaticMeshComponent
+        smc.Mobility = EComponentMobility.Movable  # before SetStaticMesh
         smc.SetStaticMesh(cylinder_mesh)
-        smc.Mobility = EComponentMobility.Movable
         transform = FTransform(midpoint, cylinder_rotation, FVector(.1, .1, distance_between_points/100))
         # print(transform)
         cylinder.set_actor_transform(transform)

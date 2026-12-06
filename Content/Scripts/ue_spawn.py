@@ -22,6 +22,7 @@ Blueprint requirements:
     • Public variable 'IconTexture' (Texture2D) — optional, set via Python
 """
 
+import math
 import os
 import subprocess
 import tempfile
@@ -887,8 +888,8 @@ def spawn_obj(path, location=None, rotation=None, scale=None,
 
     actor = world.actor_spawn(StaticMeshActor)
     smc = actor.StaticMeshComponent
+    smc.Mobility = EComponentMobility.Movable  # before SetStaticMesh
     smc.SetStaticMesh(mesh_asset)
-    smc.Mobility = EComponentMobility.Movable
     _set_transform(actor, location, rotation, scale)
     return actor
 
@@ -1563,6 +1564,8 @@ def spawn_table_actor(table=None, location=None, rotation=None,
             proxy.enable_resize = enable_resize
             proxy.auto_size = auto_size
             proxy.editable = editable
+            # A named table is reachable from formulas: =prices.A1
+            proxy.table_name = name
             if isinstance(table, str):
                 proxy.load(table)
             elif table is not None:
@@ -1802,11 +1805,16 @@ def spawn_text3d_executor(text='', location=None, rotation=None, scale=None,
 _focus_tickers = []  # UEP GCs tickers with no live reference
 
 
-def spawn_focused_text3d_executor(text='', distance=400.0, focus_delay=0.1):
+def spawn_focused_text3d_executor(text='', distance=700.0, focus_delay=0.1,
+                                  screen_x=0.75, screen_y=0.6):
     """
     Spawn a Text3D executor in front of the player camera (upright, facing
     the camera) and give it keyboard focus with the caret at the end of
     *text*, so the user can start typing immediately.
+
+    It sits *distance* cm away, offset toward the top-left of the view:
+    *screen_x* / *screen_y* are fractions (0 = centre, 1 = edge) of the
+    visible half-width / half-height to shift left / up.
 
     Focus is applied after *focus_delay* seconds so Text3D has built its
     glyph geometry (the caret placement reads it).
@@ -1823,7 +1831,19 @@ def spawn_focused_text3d_executor(text='', distance=400.0, focus_delay=0.1):
         cam_loc = pcm.GetCameraLocation()
         cam_rot = pcm.GetCameraRotation()
         fwd = KismetMathLibrary.GetForwardVector(cam_rot)
-        location = cam_loc + fwd * distance
+        right = KismetMathLibrary.GetRightVector(cam_rot)
+        up = KismetMathLibrary.GetUpVector(cam_rot)
+        # Park it in the top-left of the view: offset by a fraction of the
+        # visible half-width/height at this distance (16:9 assumed).
+        try:
+            fov = float(pcm.GetFOVAngle())
+        except Exception:
+            fov = 90.0
+        half_w = distance * math.tan(math.radians(fov) / 2.0)
+        half_h = half_w * 9.0 / 16.0
+        location = (cam_loc + fwd * distance
+                    - right * (half_w * screen_x)
+                    + up * (half_h * screen_y))
         # Text3D reads left→right along +Y when viewed looking down +X, so
         # matching the camera's yaw makes it face the viewer. Keep it upright.
         rotation = FRotator(0, 0, 0)

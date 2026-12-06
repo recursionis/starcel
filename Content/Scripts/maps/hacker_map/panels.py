@@ -360,6 +360,7 @@ class NetworkPanel(BasePanel):
         R = self.GLOBE_R_UU * 1.04
         p = create_plotter(world=ui.get_world(), origin=c, units_per_uu=1.0)
         f = p.factory
+        f.instanced = False     # an actor per line, to glow
         b = p.bounds
         r_line = R * 0.004
         seg = 36

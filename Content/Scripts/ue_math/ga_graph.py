@@ -37,7 +37,8 @@ The subject list is the one ganja.js (and kingdon's own ``alg.graph``) uses:
 
 Options, as in ganja:  animate, grid, labels, scale (zoom), lineWidth, pointRadius,
 fontSize, clip, range, dual, conformal, ipns, no, ni, camera (3D PGA motor, or a
-function returning one), h and p (heading / pitch). There is no camera to move in
+function returning one), h and p (heading / pitch), useUnnaturalLineDisplayForPointPairs
+(a segment between the points of a pair). There is no camera to move in
 a world, so these turn the graph. Other browser options (gl, ...) are ignored.
 Options for Unreal:  uu (UU per unit, default 100), fps, planeSize, location
 (FVector), orientation ('wall': y up, z towards the viewer who looks along +X |
@@ -54,8 +55,8 @@ The multivector is updated in place, so every function() subject depending on it
 follows. Of a function returning
 the whole list, the points it returns again each time (rather than new ones) are.
 
-Dragging anywhere else does nothing: graphs never move. (With Mouse.TURNS = True
-it turns a 3D graph around its centre, as in ganja.)
+Dragging anywhere else on a 3D graph turns it around its centre, as in ganja.
+(With Mouse.TURNS = False it does nothing: graphs never move.)
 
 kingdon's own method works too:   alg.graph(A, B, graph_widget=UnrealGraph)
 
@@ -253,6 +254,24 @@ class Model:
                 return _pad3((v / w)[:self.d])
         raise Unsupported('segments, polygons and curves need finite points')
 
+    def point_array(self, mv: MultiVector) -> Optional[np.ndarray]:
+        """(N, 3) positions of an array of finite CGA points, else None."""
+        if self.kind != 'cga' or self.opts.get('ipns') or mv.grades != (1,):
+            return None
+        try:
+            values = dict(zip(mv.keys(), mv.values()))
+            n = mv.shape[1]
+            v = np.array([np.broadcast_to(np.asarray(values.get(b, 0.0), float), (n,))
+                          for b in self.bits])
+        except (TypeError, ValueError):
+            return None
+        w = -(self.ni * self.metric) @ v
+        scale = np.abs(v).max(axis=0)
+        null = np.abs((v * v * self.metric[:, None]).sum(0)) < 1e-7 * (v * v).sum(0)
+        if not (np.isfinite(v).all() and (np.abs(w) > _EPS * scale).all() and null.all()):
+            return None                        # spheres, or points at infinity
+        return np.array([_pad3(c) for c in (v / w)[:self.d].T])
+
     def is_draggable(self, mv: MultiVector) -> bool:
         """Same rule as kingdon's GraphWidget: a pure, single, finite point."""
         if _is_mv_array(mv) or self.opts.get('dual') or self.opts.get('ipns'):
@@ -432,6 +451,8 @@ class Model:
         if n == 1:
             out = [Prim('point', (centre + s * r * dirs3[:, 0])[None])
                    for s in (1, -1)]
+            if self.opts.get('useUnnaturalLineDisplayForPointPairs'):
+                out.insert(0, Prim('segment', np.array([o.pts[0] for o in out])))
         elif n == 2:
             out = _circle(centre, dirs3, r, dashed=imaginary)
         else:
@@ -596,8 +617,13 @@ class _Builder:
             self.opacity = 1.0 - ((c >> 24) & 255) / 255
         elif isinstance(o, MultiVector):
             if _is_mv_array(o):
-                for x in o:
-                    self.guard(x)
+                pts = self.model.point_array(o)
+                if pts is None:
+                    for x in o:
+                        self.guard(x)
+                else:                         # the same, without N kingdon calls
+                    for p in pts:
+                        self.put([Prim('point', p[None])])
             else:
                 drag = o if top and self.model.is_draggable(o) else None
                 self.put(self.model.element(o, self.element_cursor), drag)
@@ -1386,7 +1412,7 @@ class Mouse:
     """Drags points and turns 3D graphs. Knows rays, not Unreal."""
 
     TURN = 1.5                   # radians per graph radius dragged
-    TURNS = False                # may a drag beside the points turn a 3D graph?
+    TURNS = True                 # may a drag beside the points turn a 3D graph?
                                  # (off: graphs never move when dragged)
 
     TOLERANCE = 0.012            # radians around the cursor, some 10 pixels
@@ -1676,9 +1702,361 @@ def pga3d_points_and_lines():
                               pointRadius=1, fontSize=1, scale=1)
 
 
+
+def unit(x):
+    """ganja's .Normalized outside PGA: x / x.Length"""
+    return x / length(x)
+
+
+def _clocked(clock, rate):
+    """Number of fixed steps due since the first call (at most 10 per call)."""
+    start, done = clock(), [0]
+
+    def due():
+        target = int((clock() - start) * rate)
+        n = min(target - done[0], 10)
+        done[0] = target
+        return max(n, 0)
+    return due
+
+
+# 3D PGA: rigid body (animated)
+#
+# Position/orientation and linear/angular velocity each in one multivector: dual
+# quaternion rigid body physics. The box turns about its unstable middle axis.
+
+_BOX_FACES = [[0, 1, 2], [1, 2, 3], [4, 5, 6], [5, 6, 7], [0, 1, 4], [4, 5, 1],
+              [2, 6, 7], [2, 3, 7], [0, 4, 2], [4, 2, 6], [1, 5, 7], [1, 3, 7]]
+_BIV = ('e01', 'e02', 'e03', 'e12', 'e13', 'e23')     # ganja's order
+
+
+def _ganja_dual_bivector(c):
+    """ganja's Dual of a 3D PGA bivector (coefficients in _BIV order)"""
+    return np.array([c[5], -c[4], c[3], c[2], -c[1], c[0]])
+
+
+def pga_normalized(m):
+    """ganja's .Normalized of a 3D PGA motor: also removes the e0123 drift."""
+    alg = m.algebra
+    sq = dict((m * ~m).items())
+    s, t = sq.get(0, 0.0), sq.get(alg.canon2bin['e0123'], 0.0)
+    if s == 0:
+        return m
+    return m * alg.multivector(e=1 / math.sqrt(s), e0123=-t / (2 * s ** 1.5))
+
+
+def rigid_body(mass=1.0, size=(0.6, 2.0, 1.0)):
+    """(state, step): state = [motor, velocity bivector in the body frame];
+    step(state, h) advances it with RK4 and renormalizes the motor."""
+    alg = Algebra(3, 0, 1)
+    keys = [alg.canon2bin[k] for k in _BIV]
+    # ganja: 1/12*mass*Bivector(x²+y², x²+z², y²+z², 12, 12, 12), 0 -> 1
+    inertia = mass / 12 * np.array([size[0]**2 + size[1]**2, size[0]**2 + size[2]**2,
+                                    size[1]**2 + size[2]**2, 12, 12, 12])
+    inertia[inertia == 0] = 1
+
+    def coeffs(b):
+        d = dict(b.items())
+        return np.array([float(d.get(k, 0.0)) for k in keys])
+
+    def bivector(c):
+        return alg.bivector(**dict(zip(_BIV, map(float, c))))
+
+    A = lambda v: bivector(_ganja_dual_bivector(coeffs(v)) * inertia)
+    Ai = lambda x: bivector(_ganja_dual_bivector(coeffs(x) / inertia))
+
+    def d_state(g, v):
+        a = A(v)
+        return g * v, Ai((a * v - v * a).grade(2))
+
+    def step(y, h):
+        f = lambda y: d_state(*y)
+        shift = lambda y, k, s: [a + s * b for a, b in zip(y, k)]
+        k1 = f(y)
+        k2 = f(shift(y, k1, 0.5 * h))
+        k3 = f(shift(y, k2, 0.5 * h))
+        k4 = f(shift(y, k3, h))
+        g, v = [a + (h / 3) * (b2 + b3 + (b1 + b4) * 0.5)
+                for a, b1, b2, b3, b4 in zip(y, k1, k2, k3, k4)]
+        return [pga_normalized(g.grade(0, 2, 4)), v.grade(2)]
+
+    state = [alg.multivector(e=1.0, e01=1.0),
+             alg.bivector(e01=-.035, e13=-.35, e12=-.27)]
+    return alg, state, step
+
+
+def pga3d_rigid_body(clock=time.monotonic, mass=1.0, size=(0.6, 2.0, 1.0)):
+    alg, state, step = rigid_body(mass, size)
+    point = lambda x, y, z: alg.vector(e0=1, e1=x, e2=y, e3=z).dual()
+    corners = [point(*(s * (((i >> j) & 1) - 0.5) for j, s in enumerate(size)))
+               for i in range(8)]
+    due = _clocked(clock, 60)        # ganja: a step of 0.05 each frame, at 60 fps
+
+    def scene():
+        for _ in range(due()):
+            state[:] = step(state, 0.05)
+        m = state[0]
+        moved = [(m * c * ~m).grade(3) for c in corners]
+        return [0xCC00FF] + [[moved[i] for i in f] for f in _BOX_FACES]
+    scene.state = state
+    return alg, [scene], dict(animate=True)
+
+
+# 3D PGA: rotor estimation between point clouds (animated camera)
+#
+# The original runs gradient descent with automatic differentiation, in an
+# algebra over dual numbers. kingdon has none: the gradient is taken by central
+# differences, which for this cost is the same to ~1e-9.
+
+def _rotor(alg, b):
+    """exp(b) of a Euclidean bivector, b·b = -θ²"""
+    theta = math.sqrt(sum(float(v) ** 2 for v in b.values()))
+    if theta < 1e-12:
+        return alg.multivector(e=1.0) + 0 * b
+    return math.cos(theta) + (math.sin(theta) / theta) * b
+
+
+def estimate_rotor(n=30, steps=100, rate=0.1, seed=None):
+    """Random points A, B = R A ~R for a random rotor R, and the bivector G with
+    exp(G) found by gradient descent from 0. -> dict(A, B, G, cost) (numpy)"""
+    rng = np.random.default_rng(seed)
+    r = lambda *shape: rng.random(shape) * 2 - 1
+    vga = Algebra(3)
+    A = r(3, n)
+    R = _rotor(vga, vga.bivector(e12=float(r()), e13=float(r()), e23=float(r())))
+    B = (R * vga.vector(A) * ~R).grade(1)
+    B = np.array([B.e1, B.e2, B.e3], float)
+
+    def cost(g):
+        R = _rotor(vga, vga.bivector(e12=g[0], e13=g[1], e23=g[2]))
+        x = (R * vga.vector(A) * ~R).grade(1)
+        d = np.array([x.e1, x.e2, x.e3], float) - B
+        return float((d * d).sum()) / n
+
+    g, eps = np.zeros(3), 1e-6
+    for _ in range(steps):
+        grad = np.array([(cost(g + eps * e) - cost(g - eps * e)) / (2 * eps)
+                         for e in np.eye(3)])
+        g -= rate * grad
+    return dict(A=A.T, B=B.T, G=g, cost=cost(g))
+
+
+def pga3d_rotor_estimation(clock=time.monotonic, seed=None):
+    solve = estimate_rotor(seed=seed)
+    alg = Algebra(3, 0, 1)
+    point = lambda x, y, z: alg.vector(e0=1, e1=x, e2=y, e3=z).dual()
+    pA = [point(*p) for p in solve['A']]
+    pB = [point(*p) for p in solve['B']]
+    guess = alg.bivector(e12=solve['G'][0], e13=solve['G'][1], e23=solve['G'][2])
+
+    def trail(p):
+        done = {}                     # the trails don't change: sample them once
+
+        def at(t):
+            if t not in done:
+                m = _rotor(alg, t * guess)
+                done[t] = (m * p * ~m).grade(3)
+            return done[t]
+        at.dx = 24
+        return at
+    trails = [trail(p) for p in pA]
+
+    def camera():
+        a = math.sin(clock() / 5)
+        return alg.multivector(e=math.cos(a), e13=math.sin(a))
+    return alg, [0x000000, *pA, 0xFF0000, *pB, 0xAA0000FF, guess, *trails], dict(
+        gl=1, camera=camera, animate=1)
+
+
+# 3D CGA: delta robot (animated)
+#
+# Forward kinematics of a delta robot: from the three motor angles, the end plate
+# is where three spheres meet.
+
+def _xyz(v):
+    """(x, y, z) of a Euclidean kingdon vector"""
+    d = dict(v.items())
+    return tuple(float(d.get(b, 0.0)) for b in (1, 2, 4))
+
+
+def cga3d_delta_robot(clock=time.monotonic):
+    alg, ni, no, up3 = _cga3d()
+    up = lambda v: up3(*_xyz(v))
+    e3 = alg.vector(e3=1)
+    I3 = alg.blades.e123
+    s = [alg.vector(e1=1.0), alg.vector(e1=-0.5, e2=math.sqrt(3) / 2),
+         alg.vector(e1=-0.5, e2=-math.sqrt(3) / 2)]
+    r_b, r_e, l, rho, speed = 0.3, 0.1, 0.5, 0.8, 0.5
+    bases = [up(r_b * si) for si in s]
+    # circles the elbows move on: sphere around the motor, plane of the arm
+    circles = [((up(r_b * si) - 0.5 * l * l * ni) ^ (I3 * (e3 ^ si))).dual()
+               for si in s]
+    base_plate = bases[0] ^ bases[1] ^ bases[2]
+
+    def scene():
+        t = clock()
+        theta = [math.cos(speed * t / k) ** 2 * 3.141592 / 2 for k in (1, 2, 1.5)]
+        arm = lambda si, th, r: up((r + l * math.cos(th)) * si + l * math.sin(th) * e3)
+        elb = [arm(si, th, r_b) for si, th in zip(s, theta)]
+        # spheres around the elbows, moved in by the end plate's radius
+        S = [arm(si, th, r_b - r_e) - 0.5 * rho * rho * ni for si, th in zip(s, theta)]
+        T = unit(S[0] ^ S[1] ^ S[2]) * alg.blades.e12345      # point pair
+        Y = ((1 + T) * T.ip(ni)).grade(1)                       # one of its points
+        y = -(alg.vector(e1=Y.ip(alg.vector(e1=1)).e, e2=Y.ip(alg.vector(e2=1)).e,
+                         e3=Y.ip(e3).e)) / Y.ip(ni).e
+        X = [up(y + r_e * si) for si in s]
+        out = [0x000000FF, *circles, 0x00000000]
+        for b, th in zip(bases, theta):
+            out += [b, f'{th:.2f}']
+        out += [base_plate]
+        for b, e in zip(bases, elb):
+            out += [0x00000000, e, [b, e]]
+        out += [0x00000000, *[[e, x] for e, x in zip(elb, X)], X,
+                *X, 0x00FF0000, Y, 0xAAF0F0F0, *S]
+        return out
+    return alg, [scene], dict(conformal=True, gl=True, grid=True, animate=True,
+                              useUnnaturalLineDisplayForPointPairs=True)
+
+
+# 3D CGA: spherical parallel robot (animated)
+#
+# Inverse kinematics: from the orientation of the end plate, find the elbows as
+# where two circles on a sphere around the centre of rotation meet.
+
+def cga3d_spherical_robot(clock=time.monotonic):
+    alg, ni, no, up3 = _cga3d()
+    up = lambda v: up3(*_xyz(v))
+    e3 = alg.vector(e3=1)
+    s = [alg.vector(e1=1.0), alg.vector(e1=-0.5, e2=math.sqrt(3) / 2),
+         alg.vector(e1=-0.5, e2=-math.sqrt(3) / 2)]
+    r_b, r_e, speed = 0.5, 0.4, 1.2
+    centre = -(1 / 3) * r_b * e3
+    up_centre = up(centre)
+    l = math.sqrt(((r_b * s[0] - centre) ** 2).e)
+    d = math.sqrt(l ** 2 - r_e ** 2)          # end plate below the e12 plane
+    S = (up_centre - 0.5 * l ** 2 * ni).dual()     # sphere around the centre
+    bases = [up(r_b * si) for si in s]
+    translator = lambda v, sign: 1 + sign * 0.5 * (v ^ ni)
+    # fixed planes perpendicular to the motor axes, and their circles on S
+    a = []
+    for si in s:
+        Tr = translator(-r_b * si + centre, -1)
+        a.append((Tr * ((up(r_b * si).ip(S)) ^ ni) * ~Tr).grade(4))
+    k = [ai & S for ai in a]
+    path, last = [], [None]
+
+    def scene():
+        t = clock()
+        theta = [math.cos(speed * t / k_) * 3.141592 / 8 for k_ in (1, 2, 1.5)]
+        R = unit(_rotor(alg, alg.bivector(e13=theta[2] / 2)) *
+                 _rotor(alg, alg.bivector(e23=theta[1] / 2)) *
+                 _rotor(alg, alg.bivector(e12=theta[0] / 2)))
+        x = [r_e * si - d * e3 for si in s]
+        Rx = [(R * xi * ~R).grade(1) for xi in x]
+        y = [up(v + centre) for v in Rx]
+        # circles the end plate's joints move on
+        p = [(translator(v, 1) * unit((S.ip(yi) ^ ni)) * ~translator(v, 1)).grade(4)
+             for v, yi in zip(Rx, y)]
+        c = [pi & S for pi in p]
+        # where the two circles of each arm meet: the elbow
+        T = [unit(((ai & pi) & S).grade(2)) for ai, pi in zip(a, p)]
+        elb = [((1 + Ti * (1 / math.sqrt((Ti * Ti).e))) * Ti.ip(ni)).grade(1) for Ti in T]
+        plane = y[0] ^ y[1] ^ y[2] ^ ni
+        endpoint = (plane * up_centre * plane).grade(1)
+        if t != last[0]:                     # one per frame, not per redraw
+            last[0] = t
+            path.append(endpoint)
+            del path[:-100]
+        out = [0x00000000, y[0], 'y0', y[1], 'y1', y[2], 'y2',
+               0xAA000000, list(y), *[[up_centre, yi] for yi in y],
+               0x00000000, bases[0] ^ bases[1] ^ bases[2],
+               0x00FF0000, up_centre,
+               0x000000FF, c[0], k[0], T[0],
+               0x00000000, *bases,
+               0x00FF0000,
+               *[[e, b, up_centre] for e, b in zip(elb, bases)],
+               *[[e, yi, up_centre] for e, yi in zip(elb, y)],
+               0x00000000, up_centre ^ endpoint,
+               0x55FF0000, *[[p0, p1] for p0, p1 in zip(path, path[1:])]]
+        return out
+    return alg, [scene], dict(conformal=True, gl=True, grid=True, animate=True,
+                              useUnnaturalLineDisplayForPointPairs=True, scale=2)
+
+
+# 3D CGA: reflections (animated)
+#
+# A cloud of points pulled towards its image under a versor. The original picks
+# the versor with buttons: here it changes every *period* seconds, or pass
+# reflection= one of REFLECTIONS to keep one.
+
+REFLECTIONS = ('identity', 'sphere', 'plane', 'circle', 'line', 'pair', 'point')
+
+
+def _reflection_versors():
+    alg, ni, no, up = _cga3d()
+    p1, p2, p3 = up(1.0), up(0.0, 1.0), up(0.0, 0.0, 1.0)
+    sphere = (up() - 0.5 * ni).dual()
+    plane = no ^ p1 ^ p2 ^ ni
+    plane2 = no ^ p1 ^ p3 ^ ni
+    circle = sphere & plane
+    pair = circle & plane2
+    line = alg.multivector(e=1.0, e12=1.0)
+    return alg, dict(identity=alg.multivector(e=1.0), sphere=sphere, plane=plane,
+                     circle=circle, line=unit(line), pair=pair, point=no.dual())
+
+
+def versor_cloud(versor, n=600, ranges=(2.0, 2.0, 2.0), seed=1):
+    """(points, images): ganja's seeded sample of the box, and M x ~M of each,
+    both (n, 3). Images at infinity are nan."""
+    seed = [seed]
+
+    def random():                               # ganja's
+        x = math.sin(seed[0]) * 10000
+        seed[0] += 1
+        return x - math.floor(x)
+    pts = np.array([[random() * 2 * r - r for r in ranges] for _ in range(n)])
+    alg = versor.algebra
+    q = (pts * pts).sum(1) * 0.5
+    X = alg.vector(np.vstack([pts.T, q - 0.5, q + 0.5]))   # e1 e2 e3 e4 e5
+    Y = versor * X * ~versor
+    d = dict(Y.grade(1).items())
+    c = [np.broadcast_to(np.asarray(d.get(1 << i, 0.0), float), (n,)) for i in range(5)]
+    w = c[4] - c[3]
+    with np.errstate(divide='ignore', invalid='ignore'):
+        img = np.stack(c[:3], 1) / w[:, None]
+    img[np.abs(w) < 1e-9] = np.nan
+    return pts, img
+
+
+def cga3d_reflections(clock=time.monotonic, reflection=None, period=4.0, n=600):
+    alg, versors = _reflection_versors()
+    ni = alg.vector(e4=1, e5=1)
+    no = alg.vector(e4=-0.5, e5=0.5)
+    clouds = {}
+    phase = np.array([((math.sin(i + 1) * 10000) % 1) for i in range(n)])
+
+    def scene():
+        t = clock()
+        name = reflection or REFLECTIONS[int(t / period) % len(REFLECTIONS)]
+        if name not in clouds:
+            clouds[name] = versor_cloud(versors[name], n)
+        pts, img = clouds[name]
+        # ganja: each particle goes from its place half way to its image, and back
+        blend = ((t + phase) % 1.0 * 0.5)[:, None]
+        p = pts * (1 - blend) + img * blend
+        p = p[np.isfinite(p).all(1)]
+        q = (p * p).sum(1) * 0.5
+        cloud = alg.vector(np.vstack([p.T, q - 0.5, q + 0.5]))
+        return [0xFF0000, f'reflection in a {name}' if name != 'identity'
+                else 'identity', 0x00CC0000, cloud]
+    return alg, [scene], dict(conformal=True, gl=True, animate=True, alpha=1,
+                              pointRadius=0.35)
+
 EXAMPLES = {f.__name__: f for f in (
     pga2d_triangle, cga3d_points_spheres_planes, cga3d_project_reject,
-    pga3d_distances_and_angles, pga3d_points_and_lines)}
+    pga3d_distances_and_angles, pga3d_points_and_lines, pga3d_rigid_body,
+    pga3d_rotor_estimation, cga3d_delta_robot, cga3d_spherical_robot,
+    cga3d_reflections)}
 
 
 def show(name, **options):

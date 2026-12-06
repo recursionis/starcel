@@ -1,0 +1,108 @@
+site_name: Starcel Docs
+site_url: https://docs.starcel.net/
+site_description: A Python-controlled 3D spreadsheet built on Unreal Engine 4.27.
+repo_url: https://github.com/recursionis/starcel
+repo_name: recursionis/starcel
+edit_uri: edit/master/docs/
+copyright: Copyright &copy; Starcel contributors
+
+theme:
+  name: material
+  logo: assets/icon.png
+  favicon: assets/icon.png
+  palette:
+    - media: "(prefers-color-scheme: light)"
+      scheme: default
+      primary: deep purple
+      accent: amber
+      toggle:
+        icon: material/weather-night
+        name: Switch to dark mode
+    - media: "(prefers-color-scheme: dark)"
+      scheme: slate
+      primary: deep purple
+      accent: amber
+      toggle:
+        icon: material/weather-sunny
+        name: Switch to light mode
+  features:
+    - navigation.tabs
+    - navigation.sections
+    - navigation.top
+    - navigation.footer
+    - navigation.indexes
+    - search.suggest
+    - search.highlight
+    - content.code.copy
+    - content.code.annotate
+    - content.tabs.link
+    - toc.follow
+
+nav:
+  - Home: index.md
+  - Getting started:
+      - getting-started/index.md
+      - Install: getting-started/install.md
+      - Where to run Python: getting-started/running-python.md
+      - Controls: getting-started/controls.md
+  - Beginner guide:
+      - beginner/index.md
+      - Entities (Ursina style): beginner/entity.md
+      - The spawn function: beginner/spawn.md
+      - Backgrounds: beginner/change-background.md
+      - Camera settings: beginner/camera-settings.md
+      - Tables: beginner/tables.md
+      - Plots: beginner/plots.md
+      - Geometric algebra: beginner/geometric-algebra.md
+      - Manim animations: beginner/manim.md
+      - LaTeX: beginner/latex.md
+      - unreal_engine_tools: beginner/unreal-engine-tools.md
+  - Advanced:
+      - advanced/index.md
+      - PyActors: advanced/pyactors.md
+      - The unreal_engine API: advanced/unreal-engine-api.md
+      - Maps and mod paks: advanced/maps-and-paks.md
+      - Servers: advanced/servers.md
+  - Tests as examples: tests.md
+  - FAQ: faq.md
+
+hooks:
+  - docs/hooks/test_source.py
+
+exclude_docs: |
+  hooks/
+  requirements.txt
+
+markdown_extensions:
+  - admonition
+  - attr_list
+  - def_list
+  - footnotes
+  - md_in_html
+  - tables
+  - toc:
+      permalink: true
+  - pymdownx.details
+  - pymdownx.highlight:
+      anchor_linenums: true
+  - pymdownx.inlinehilite
+  - pymdownx.keys
+  - pymdownx.snippets
+  - pymdownx.superfences
+  - pymdownx.tabbed:
+      alternate_style: true
+  - pymdownx.arithmatex:
+      generic: true
+
+extra_javascript:
+  - javascripts/mathjax.js
+  - https://unpkg.com/mathjax@3/es5/tex-mml-chtml.js
+
+extra:
+  social:
+    - icon: fontawesome/brands/github
+      link: https://github.com/recursionis/starcel
+    - icon: fontawesome/brands/discord
+      link: https://discord.gg/nAfm6knz
+    - icon: fontawesome/brands/youtube
+      link: https://recursion.is/youtube

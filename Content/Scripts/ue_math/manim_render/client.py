@@ -480,7 +480,8 @@ class UnrealView:
         self._origin, self.uu, self.label = location, uu, label
         self.world = get_world()
         self.stage = Stage(self.world, self._place)
-        self.factory = UnrealActorFactory(self.world, location)
+        # an actor for the sphere: it is a button, and self.mid recolours it
+        self.factory = UnrealActorFactory(self.world, location, instanced=False)
         self.load, self.show, self.unload = (
             self.stage.load, self.stage.show, self.stage.clear)
         r = max(0.35 * uu, 12.0)

@@ -128,6 +128,7 @@ C:\Program Files\Epic Games\UE_4.27\Engine\Source\Runtime\SlateCore\Public\Fonts
 C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4\Inc\SlateCore\FontProviderInterface.generated.h
 C:\Program Files\Epic Games\UE_4.27\Engine\Intermediate\Build\Win64\UE4\Inc\Engine\Font.generated.h
 C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Source/Text3D/Private/Text3DEngineSubsystem.cpp
+C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\FreeType2\FreeType2-2.10.0\include\freetype/ftoutln.h
 C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Source/Text3D/Private/Text3DPrivate.cpp
 C:/Users/Nick/Documents/Unreal Projects/Starcel9/Plugins/Text3D/Source/Text3D/Private/TextShaper.cpp
 C:\Program Files\Epic Games\UE_4.27\Engine\Source\ThirdParty\HarfBuzz\harfbuzz-2.4.0\src\hb.h

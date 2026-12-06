@@ -33,3 +33,9 @@ starcel-windows-client-v*.zip.sha256
 # Python bytecode caches
 __pycache__/
 *.pyc
+
+# MkDocs build output (mkdocs build / serve)
+/site/
+
+# Local backups made before edits
+/Backups/

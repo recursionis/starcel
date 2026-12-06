@@ -6,8 +6,11 @@ plot_components.py - the Unreal components MathPlotter draws with
                     CreateMeshSection_LinearColor
     spawn_splines   curve_mode 'spline': each curve as a SplineComponent with
                     SplineMeshComponents along it
+    ShapeInstances  cylinders, spheres and planes as instances of one actor's
+                    InstancedStaticMeshComponents, one per mesh and colour
 
-Both use M_PlotColor (see build_plot_materials). The geometry in here is plain
+The first two use M_PlotColor (see build_plot_materials), ShapeInstances
+M_Color. The geometry in here is plain
 numpy; Unreal is only imported where something is spawned.
 """
 
@@ -371,3 +374,117 @@ def spawn_splines(factory, curves, radius, color, opacity=1.0,
             for q in (p[0], p[-1]):
                 factory.spawn_sphere(FVector(*q.tolist()), radius, color, opacity)
     return actor
+
+
+# SHAPE INSTANCES
+
+class Instance:
+    """One shape of a ShapeInstances, as refresh_colors needs it."""
+    __slots__ = ('batch', 'path', 'transform', 'color', 'opacity', 'key')
+
+
+class ShapeInstances:
+    """
+    A plot's cylinders, spheres and planes (gridlines, axes, arrows, points,
+    and the 'triangles' / 'spheres' / 'sphere_lines' mesh modes) as instances
+    in one actor: an InstancedStaticMeshComponent per static mesh and colour,
+    instead of a StaticMeshActor per shape.
+
+    Colours that look the same (STEPS levels per sRGB channel) share a
+    component. Transforms are relative to the actor, which is spawned at
+    factory.origin unturned and unscaled, so shapes can still be added after
+    plot_interact has attached it to a pivot and turned or zoomed that.
+
+    The materials (M_Color, M_Color_Translucent) need "Used with Instanced
+    Static Meshes", which they have. factory.seal() starts a new
+    ShapeInstances, so that the chrome and the content never share an actor.
+    """
+
+    STEPS = 64
+
+    def __init__(self, factory):
+        self.factory = factory
+        self.actor = self.root = None
+        self.groups = {}        # key -> [component, [Instance]]
+        self._meshes = {}       # path -> StaticMesh
+
+    def __len__(self):
+        return sum(len(g[1]) for g in self.groups.values())
+
+    @classmethod
+    def key(cls, path, color, opacity):
+        """(path, colour, alpha): the shapes that can share a component."""
+        alpha = float(opacity) * (float(color[3]) if len(color) > 3 else 1.0)
+        rgb = np.clip(np.asarray(color[:3], dtype=float), 0.0, 1.0)
+        rgb = np.where(np.isfinite(rgb), rgb, 0.0)
+        level = tuple(int(v) for v in np.rint(rgb ** (1 / 2.2) * cls.STEPS))
+        return path, level, min(round(alpha, 2), 1.0)
+
+    def add(self, path, transform, color, opacity=1.0):
+        """Add a shape: static mesh *path* at *transform* (an FTransform
+        relative to the actor). Returns its Instance."""
+        inst = Instance()
+        inst.batch, inst.path, inst.transform = self, path, transform
+        inst.color, inst.opacity = tuple(color), float(opacity)
+        inst.key = self.key(path, color, opacity)
+        comp, members = self._group(inst.key, color)
+        comp.AddInstance(transform)
+        members.append(inst)
+        return inst
+
+    def recolor(self, changes):
+        """Give each Instance of [(Instance, colour)] its new colour, moving
+        it to the component of that colour."""
+        moved = {}
+        for inst, color in changes:
+            inst.color = tuple(color)
+            key = self.key(inst.path, color, inst.opacity)
+            if key != inst.key:
+                moved[inst.key] = None
+                moved.setdefault(key, inst.color)
+                inst.key = key
+        if not moved:
+            return
+        everyone = [i for g in self.groups.values() for i in g[1]]
+        for key, color in moved.items():
+            group = self._group(key, color)
+            group[1] = [i for i in everyone if i.key == key]
+            try:
+                group[0].ClearInstances()
+                for i in group[1]:
+                    group[0].AddInstance(i.transform)
+            except Exception:
+                pass                    # destroyed with the plot
+
+    def _group(self, key, color):
+        group = self.groups.get(key)
+        if group is None:
+            group = self.groups[key] = [self._component(key, color), []]
+        return group
+
+    def _component(self, key, color):
+        import unreal_engine as ue
+        from unreal_engine.classes import (
+            Actor, InstancedStaticMeshComponent, SceneComponent, StaticMesh)
+        from unreal_engine.enums import EComponentMobility
+        f = self.factory
+        if self.actor is None:
+            self.actor = f.world.actor_spawn(Actor)
+            f._spawned.append(self.actor)
+            self.root = self.actor.add_actor_root_component(SceneComponent, 'Shapes')
+            self.root.Mobility = EComponentMobility.Movable
+            # after add_actor_root_component, which resets the transform
+            self.actor.set_actor_location(f.origin)
+        path, _, alpha = key
+        mesh = self._meshes.get(path)
+        if mesh is None:
+            mesh = self._meshes[path] = ue.load_object(StaticMesh, path)
+        comp = self.actor.add_actor_component(
+            InstancedStaticMeshComponent, f'Shapes{len(self.groups)}')
+        # Components start out Static, which can't be attached to a Movable one
+        comp.Mobility = EComponentMobility.Movable
+        comp.K2_AttachToComponent(self.root, '', _KEEP_RELATIVE, _KEEP_RELATIVE,
+                                  _KEEP_RELATIVE, False)
+        comp.SetStaticMesh(mesh)
+        f._apply_color(comp, tuple(color[:3]) + (1.0,), alpha)
+        return comp

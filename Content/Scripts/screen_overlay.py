@@ -97,8 +97,8 @@ def spawn_textured_plane(uobject, pil_image, material_paths, param_name='Texture
     actor = world.actor_spawn(StaticMeshActor)
     smc = actor.StaticMeshComponent
     cube = ue.load_object(StaticMesh, '/Engine/BasicShapes/Cube.Cube')
+    smc.SetMobility(EComponentMobility.Movable)  # before SetStaticMesh
     smc.SetStaticMesh(cube)
-    smc.SetMobility(EComponentMobility.Movable)
 
     mid = smc.create_material_instance_dynamic(mat)
     mid.set_material_texture_parameter(param_name, tex)

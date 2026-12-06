@@ -61,8 +61,8 @@ def _spawn_crosshair_plane(world, crosshair_path, material_path, fallback_mat,
     actor = world.actor_spawn(StaticMeshActor)
     smc = actor.StaticMeshComponent
     cube = ue.load_object(StaticMesh, '/Engine/BasicShapes/Cube.Cube')
+    smc.Mobility = EComponentMobility.Movable  # before SetStaticMesh
     smc.SetStaticMesh(cube)
-    smc.Mobility = EComponentMobility.Movable
 
     # Load material (try primary, then fallbacks)
     mat = None
@@ -184,8 +184,8 @@ class PyActorStickMan:
             actor = world.actor_spawn(StaticMeshActor)
             smc = actor.StaticMeshComponent
             cube = ue.load_object(StaticMesh, '/Engine/BasicShapes/Cube.Cube')
+            smc.Mobility = EComponentMobility.Movable  # before SetStaticMesh
             smc.SetStaticMesh(cube)
-            smc.Mobility = EComponentMobility.Movable
 
             mid = smc.create_material_instance_dynamic(mat)
             mid.set_material_texture_parameter(self.param_name, tex)

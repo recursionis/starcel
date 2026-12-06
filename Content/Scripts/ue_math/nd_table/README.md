@@ -200,6 +200,20 @@ type, and press Ctrl+Enter to run it. `=` starts a formula; anything else runs
 as Python in the Text3D executor, with cells available by name (`A1 + B3𝒟`).
 Pass `editable=False` to turn this off.
 
+In formulas, `table` is the table the formula is in (`=table.shape`,
+`=table.A1`), and `py(...)` / `python(...)` (any case) runs Python:
+`=py(1+1)`, `=py(lambda: A1*2)`, `=py(x = A1*2; x + 1)`, `=py(def f(): ...)`.
+
+A table spawned with a name is registered under it:
+`spawn_table_actor(t, name='prices')`, then `=prices.A1`, `=sum(prices.A1:A3)`
+or `prices['A1']` from any table or cell. `register_table(name, table)` in
+`ndtable.py` does the same for any Table.
+
+Python cells (no `=`) and Text3D executors also have the `cli.py` commands:
+`ls()`, `git.status()`, `cat('notes.txt').stdout`. A table cell shows the
+command's output; `sum`, `dir` and `id` stay Python's. Formulas don't get
+them, as they rerun whenever a cell they read changes.
+
 A formula cell shows its result; click it to see and edit the formula, and
 Ctrl+Enter commits it. Each cell is a `PyActorTextCell`
 (`actors/pyactor_text_cell.py`) that knows its table, index and position, and

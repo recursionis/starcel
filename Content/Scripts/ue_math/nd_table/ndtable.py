@@ -45,6 +45,43 @@ _RANGE_RE = re.compile(
 
 _LAYER_SUFFIX_RE = re.compile(rf'^(.*?)([{LAYER_CHARS}]*)$')
 
+# =py(...) / =python(...), any case (=Python(1+1))
+_PY_ALIASES = ('py', 'Py', 'PY', 'python', 'Python', 'PYTHON')
+_PY_CALL_RE = re.compile(r'\s*(?:py|python)\((.*)\)\s*$', re.S | re.I)
+
+
+def _is_expression(code: str) -> bool:
+    try:
+        ast.parse(code.strip(), mode='eval')
+        return True
+    except SyntaxError:
+        return False
+
+
+def _run_statements(source: str, context: Dict):
+    """Run Python statements; the value of the last line when it is an
+    expression (like a notebook cell), else None."""
+    tree = ast.parse(textwrap.dedent(source).strip(), '<cell>')
+    last = None
+    if tree.body and isinstance(tree.body[-1], ast.Expr):
+        last = ast.Expression(tree.body.pop().value)
+    exec(compile(tree, '<cell>', 'exec'), context)
+    return None if last is None else eval(compile(last, '<cell>', 'eval'), context)
+
+
+def register_table(name: str, table: 'Table'):
+    """Make *table* reachable by *name*: =prices.A1 or =prices['A1'] in
+    formulas, prices['A1'] in Python cells."""
+    if not name.isidentifier():
+        raise ValueError(f"Table name {name!r} isn't a Python name")
+    Table._global_tables[name] = table
+
+
+def unregister_table(name: str, table: 'Table' = None):
+    """Forget *name* (only if it still means *table*, when given)."""
+    if table is None or Table._global_tables.get(name) is table:
+        Table._global_tables.pop(name, None)
+
 
 class CellRange(list):
     """Values of a range of cells (B1:B3, A1𝒜:C3𝒞) inside a formula.
@@ -1352,8 +1389,7 @@ class Table:
 
         # Every cell of a range (B1:B3, table2.A1:C3)
         for table_name, start, end in self._ranges_in(formula):
-            table = self if table_name is None else \
-                self._global_tables.get(table_name)
+            table = self._named_table(table_name)
             if table is None:
                 continue
             try:
@@ -1368,6 +1404,12 @@ class Table:
         for match in _CROSS_REF_RE.finditer(formula):
             literal, table_name, cell_ref = match.groups()
             if literal:
+                continue
+            if self._named_table(table_name) is self:     # table.A1
+                try:
+                    deps.add(self._cell_id(self._parse_cell_reference(cell_ref)))
+                except ValueError:
+                    pass
                 continue
             # Create dependency on other table's cell
             deps.add(f"{table_name}.{cell_ref}")
@@ -1435,11 +1477,8 @@ class Table:
             literal, table_name, start, end = match.groups()
             if literal:
                 return literal
-            if table_name is None:
-                table = self
-            elif table_name in self._global_tables:
-                table = self._global_tables[table_name]
-            else:
+            table = self._named_table(table_name)
+            if table is None:
                 return match.group(0)
             var = f"__range_{len(context)}"
             context[var] = table.range_value(start, end)
@@ -1450,10 +1489,11 @@ class Table:
         # Cross-table references become variables holding the other value
         def bind_cross_ref(match):
             literal, table_name, cell_ref = match.groups()
-            if literal or table_name not in self._global_tables:
+            table = None if literal else self._named_table(table_name)
+            if table is None:
                 return match.group(0)
             try:
-                value = self._global_tables[table_name][cell_ref]
+                value = table[cell_ref]
             except Exception:
                 return match.group(0)
             var = f"__cross_{len(context)}"
@@ -1466,21 +1506,45 @@ class Table:
         for name, ref_idx in self.refs_in(eval_formula).items():
             context[name] = _formula_value(self[ref_idx])
 
-        if eval_formula.startswith('python(') and eval_formula.endswith(')'):
-            func = self._function_from_source(eval_formula[7:-1], context)
+        # py(x) / python(x): an expression is its value, a function is
+        # called (=py(1+1), =py(lambda: A1*2))
+        def py(value):
+            return self._call_tracked(idx, value) if callable(value) else value
+        for alias in _PY_ALIASES:
+            context[alias] = py
+
+        call = _PY_CALL_RE.match(eval_formula)
+        if call is not None and not _is_expression(eval_formula):
+            # Statements: =py(def f(): ...), =py(x = A1*2; x + 1)
+            source = call.group(1)
+            func = self._function_from_source(source, context)
+            if func is None:
+                return _plain_value(_run_statements(source, context))
             return _plain_value(self._call_tracked(idx, func))
         return _plain_value(eval(eval_formula, context))
+
+    def _named_table(self, name: Optional[str]) -> Optional['Table']:
+        """The table a formula names: a registered one, or this one when
+        the name is missing or 'table' (table.A1)."""
+        if name in self._global_tables:
+            return self._global_tables[name]
+        if name is None or name == 'table':
+            return self
+        return None
 
     @staticmethod
     def _function_from_source(source: str, context: Dict) -> Callable:
         """Rebuild a function from its source, as inspect.getsource gives it:
-        a def, or the whole statement around a lambda."""
+        a def, or the whole statement around a lambda. None when the source
+        is plain statements instead (x = 2; x * A1)."""
         tree = ast.parse(textwrap.dedent(source).strip())
         defs = [n for n in tree.body if isinstance(n, ast.FunctionDef)]
         if defs:
             exec(compile(tree, '<cell>', 'exec'), context)
             return context[defs[-1].name]
         lambdas = [n for n in ast.walk(tree) if isinstance(n, ast.Lambda)]
+        if len(tree.body) != 1 or not lambdas:
+            return None
         if len(lambdas) != 1:
             raise ValueError("python(...) needs one function")
         return eval(compile(ast.Expression(lambdas[0]), '<cell>', 'eval'), context)
@@ -1513,9 +1577,11 @@ class Table:
             'str': str, 'bool': bool, 'list': list,
         }
         
-        # Add global tables
+        # Add global tables (registered by name: prices.A1, prices['A1'])
         context.update(self._global_tables)
-        
+        # and the table the formula is in
+        context['table'] = self
+
         # Add named cells
         for name, idx in self.named_cells.items():
             try:

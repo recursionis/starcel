@@ -79,6 +79,7 @@ class Graph:
             x_range=(0.0, W), y_range=(0.0, H), z_range=(0.0, 1.0),
             units_per_uu=1.0, orientation='wall_graph')
         f = self.plotter.factory
+        f.instanced = False     # an actor per segment, to glow and move
         b = self.plotter.bounds
         gx, gy = self.grid
         r_grid = 0.35 * S

@@ -34,8 +34,9 @@ EASE = 0.06                 # seconds
 TIP_TOLERANCE = 0.006       # radians, to point at a line or point
 MIN_ZOOM, MAX_ZOOM = 0.05, 1e9
 IDLE = 0.15                 # seconds without a change before a slow redraw
-FAST = 0.025                # seconds a redraw may take to be done while moving
-LIVE_INTERVAL = 1 / 15      # seconds between those
+FAST = 0.025                # seconds a quick redraw may take to be done at
+LIVE_INTERVAL = 1 / 15      # this interval while moving; slower ones less often
+SLOW = 0.3                  # seconds from which a quick redraw would stall a drag
 IMAGE_BUDGET = 0.015        # seconds for sampling an image while moving
 
 _IMAGE_TYPES = ('heatmap', 'domain_color')
@@ -120,6 +121,7 @@ class PlotInteraction:
         self._since_change = self._since_draw = 0.0
         self._last_tick = None
         self._draw_time = None
+        self._quick_time = None         # of the last redraw(quick=True)
 
     # set up, by show() and clear()
 
@@ -136,11 +138,13 @@ class PlotInteraction:
             self._center = (box[0] + box[1]) / 2
         n, lines = len(f._spawned), f.lines
         f.lines = []
-        try:
+        f.seal()                    # chrome shapes in an actor of their own,
+        try:                        # which _sync attaches to the other pivot
             self._draw_chrome()
             if self.frame_visible and not self._show_grid:
                 self._draw_frame()
         finally:
+            f.seal()
             f.lines = f.lines + lines           # chrome first
         self._chrome_lines = len(f.lines) - len(lines)
         for line in f.lines[:self._chrome_lines]:
@@ -333,14 +337,22 @@ class PlotInteraction:
         if not moving:
             if self._stale() or not self._drawn_labels:
                 self.redraw()
-        elif self._stale() and self._since_draw > LIVE_INTERVAL and self._live():
+        elif self._stale() and self._since_draw > self._live_interval():
             self.redraw(quick=True)
 
-    def _live(self):
-        """Can it be redrawn while it moves?"""
+    def _live_interval(self):
+        """Seconds between redraws while it moves. Until it is redrawn, the
+        content is only moved, past the frame: without these, a drag moves
+        all of a grid plot. Plots that take long are redrawn less often, so
+        that most frames stay smooth; ones that would stall it (SLOW) not."""
         if all(i['type'] in _IMAGE_TYPES for i in self._queue):
-            return True                         # at a lower resolution
-        return self._draw_time is not None and self._draw_time < FAST
+            return LIVE_INTERVAL                # at a lower resolution
+        t = self._quick_time
+        if t is None:                           # find out how long it takes
+            return LIVE_INTERVAL
+        if t >= SLOW:
+            return math.inf
+        return LIVE_INTERVAL * max(1.0, t / FAST)
 
     def redraw(self, quick=False):
         """Sample the content for the current view."""
@@ -377,6 +389,8 @@ class PlotInteraction:
                 pass
         self._since_draw = 0.0
         self._draw_time = time.perf_counter() - t0
+        if quick:
+            self._quick_time = self._draw_time
 
     def _clip_box(self):
         lo, hi = self._frame[0] - 0.01, self._frame[1] + 0.01
