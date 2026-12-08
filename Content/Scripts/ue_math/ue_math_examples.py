@@ -56,6 +56,7 @@ try:
     from ue_math.ue_math_plotter import (
         MathPlotter, PlotBounds, LineStyle, create_plotter,
     )
+    import ue_math.ue_math_color as umc
     IMPORTS_OK = True
 except ImportError as e:
     print(f"ERROR importing modules: {e}")
@@ -120,7 +121,8 @@ def _print_timings(top=None):
 def _make(mode='2d',
           debug=True,
           advanced_debug=True,
-          x=(-5,5), y=(-5,5), z=(-5,5)) -> MathPlotter:
+          x=(-5,5), y=(-5,5), z=(-5,5),
+          orientation='default') -> MathPlotter:
     """Create a test plotter (offline mode)."""
     p = create_plotter(
         world = None,   # offline — no UE
@@ -129,6 +131,7 @@ def _make(mode='2d',
         z_range = z,
         debug = debug,
         advanced_debug = advanced_debug,
+        orientation = orientation,
     )
     return p
 
@@ -218,6 +221,154 @@ def test_line_and_vector_2d():
     p.vector((2,3), origin=(0,0), color=(1.0,0.8,0.2,1.0))
     p.vector((-3,2), origin=(1,-1), color=(0.2,0.6,1.0,1.0))
     p.show()
+
+
+# Orange, dim to bright: the bifurcation -> Mandelbrot video's colours
+_ORANGES = ['#a53e02', '#e96f09', '#fcc7b1']
+_SET_ORANGE = '#e96f09'
+
+
+def nested_sine(depth: int):
+    """sin(x sin(x sin(... sin(x)))) with *depth* sines."""
+    def f(x):
+        y = math.sin(x)
+        for _ in range(depth - 1):
+            y = math.sin(x * y)
+        return y
+    return f
+
+
+def _orange(k: int, depth: int) -> tuple:
+    """Linear RGBA of curve k of *depth*: the deeper, the brighter, so
+    what the curves settle on (the bifurcation diagram) glows most."""
+    rgb = umc.colormap(_ORANGES)((k - 1) / max(depth - 1, 1))
+    return tuple(float(c) for c in rgb) + (1.0,)
+
+
+class SineFamily:
+    """
+    Orbits y_k of y -> sin(lam*y) from y_0 = 1, for complex lam (arrays).
+
+    With w = lam*y this is w -> lam*sin(w) started at lam, its critical
+    value: the sine family's counterpart of z -> z^2 + c from 0. So lam's
+    orbit stays bounded exactly when lam is in the family's "Mandelbrot
+    set", and on the real axis y_k(x) is the curve nested_sine(k)(x). An
+    orbit has escaped once |Im(lam*y)| > *escape*: sin grows like
+    e^|Im| / 2 from there.
+    """
+
+    def __init__(self, steps: int = 200, escape: float = 20.0):
+        self.steps, self.escape = steps, escape
+        self._cache = {}
+
+    def orbit(self, re, im, keep: int):
+        """(y_1..y_keep, escaped_at) for lam = re + i*im. y_k is NaN once
+        escaped; escaped_at is the step it escaped at (steps + 1: never)."""
+        re, im = np.broadcast_arrays(np.asarray(re, float), np.asarray(im, float))
+        # The same grid comes back for every surface and each redraw
+        key = (keep, re.size, re.min(), re.max(), im.min(), im.max())
+        if key not in self._cache:
+            lam = (re + 1j * im).ravel()
+            y = np.ones_like(lam)
+            at = np.full(lam.shape, self.steps + 1)
+            ys = []
+            with np.errstate(all='ignore'):
+                for k in range(1, self.steps + 1):
+                    w = lam * y
+                    at[(np.abs(w.imag) > self.escape) & (at > self.steps)] = k
+                    alive = at > self.steps
+                    y = np.where(alive, np.sin(np.where(alive, w, 0)), np.nan)
+                    if k <= keep:
+                        ys.append(y)
+            if len(self._cache) >= 4:
+                self._cache.clear()
+            self._cache[key] = (ys, at)
+        ys, at = self._cache[key]
+        return [y.reshape(re.shape) for y in ys], at.reshape(re.shape)
+
+
+def test_nested_sine_bifurcation(depth: int = 18, interval: float = 0.5,
+                                 continuation: bool = True):
+    """
+    An animation on a wall facing you, played by clicking the sphere at
+    its lower left (in the world; offline it all runs at once):
+
+    sin(x), then sin(x sin(x)) on top, ... up to *depth* sines in orange,
+    dim to bright, *interval* seconds apart. Curve k is the k-th step of
+    y -> sin(x*y) from y = 1, so together they draw that map's bifurcation
+    diagram: one value for 1 < x < 2.26, two from 2.26, four from 2.62,
+    chaos from about 2.7 to 4.6 (with a gap near 3.6). Even sampling, as
+    adaptive sampling would need ~2.7 million points for the chaotic part.
+
+    Then (continuation) the bifurcation diagram -> Mandelbrot set story of
+    the video, for complex x (see SineFamily), in the plot's third axis:
+      1. the plane of complex x appears below the curves: orange where x's
+         orbit never escapes (the set), black where it does, glowing
+         faintly the later it escapes
+      2. a turn shows it, standing behind the diagram. The set's bulbs sit
+         where the curves bifurcate (1, 2.26, 2.62, 4.6) and its needle
+         runs through the chaotic band, as the Mandelbrot set's do under
+         the logistic map's.
+      3. a second turn flattens it: the set faces you, the diagram is edge
+         on, a line along its real axis
+      4. each curve rises out of it into the surface Re y_k(x + i t) over
+         the set, one at a time in the curve's colour; its edge at t = 0
+         is the curve
+      5. a slow turn round shows the 3D shape, like the video's orbits
+    """
+    span = (-1.5, 1.5)
+    # x right, y up, Im x away from you (seen along +X, as manim's scenes)
+    p = _make(x=(-1.5, 5.5), y=span, z=span, orientation='wall_graph')
+    p.grid(True, spacing=0.5, mode='2d')
+    p.labs(title='sin(x sin(x sin(... sin(x))))', x='x', y='y',
+           z='Im x' if continuation else '')
+    # sin(x) first, then one more sine each step
+    for k in range(1, depth + 1):
+        p.plot(nested_sine(k), n=1500, adaptive=False,
+               color=_orange(k, depth), linewidth=0.005, circle_res=6)
+    steps = [('reveal', depth)]
+
+    if continuation:
+        family = SineFamily()
+        orange = np.array(umc.hex_to_linear(_SET_ORANGE))
+        first = 3       # the earliest any orbit in this plane escapes
+
+        def set_color(u, v):
+            """Linear RGB: orange on the set; outside black, with a glow
+            that is brighter the longer the orbit took to escape."""
+            _, at = family.orbit(u, v, 0)
+            late = np.log(np.clip(at, first, family.steps) / first) \
+                / math.log(family.steps / first)
+            k = np.where(at > family.steps, 1.0, 0.35 * late ** 2)
+            rgb = k[..., None] * orange
+            return rgb[..., 0], rgb[..., 1], rgb[..., 2]
+
+        # Odd sizes: a row of samples on the real axis, where the curves are
+        p.parametric_surface(lambda u, v: u, lambda u, v: span[0], lambda u, v: v,
+                             u_range=p.bounds.x_range, v_range=span,
+                             resolution=257, color_fn=set_color)
+
+        def surface(k):
+            def re_y(u, v):
+                ys, at = family.orbit(u, v, depth)
+                y = ys[k - 1].real
+                return np.where((at > family.steps) & (np.abs(y) <= span[1]), y, np.nan)
+            return re_y
+
+        for k in range(1, depth + 1):
+            p.parametric_surface(lambda u, v: u, surface(k), lambda u, v: v,
+                                 u_range=p.bounds.x_range, v_range=span,
+                                 resolution=161, color=_orange(k, depth),
+                                 opacity=0.35)
+        # About x, negative: the top of the diagram tips towards you and the
+        # plane below it swings up behind it, ending as a backdrop
+        steps += [('pause', 1.0), ('reveal', 1),              # 1
+                  ('turn', 'x', -55, 3.0), ('pause', 1.5),    # 2
+                  ('turn', 'x', -35, 2.0), ('pause', 1.5),    # 3
+                  ('reveal', depth),                          # 4
+                  ('turn', 'y', 360, 24.0)]                   # 5
+    p.animate(interval, steps, button=True)
+    return p
 
 
 # SECTION 2 — 3D SURFACES (focus area)
@@ -1218,6 +1369,7 @@ ALL_TESTS = [
     ("Scatter (2D + 3D points)",             test_scatter),
     ("Band / Ribbon",                        test_band),
     ("Line + Vector 2D",                     test_line_and_vector_2d),
+    ("Nested sin(x sin(...)) -> Sine Set",   test_nested_sine_bifurcation),
     # 3D surfaces
     ("Explicit 3D Surface",                  test_explicit_surface_3d),
     ("Parametric Surface (Torus, Möbius)",   test_parametric_surface),

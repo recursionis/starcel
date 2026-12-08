@@ -2177,6 +2177,14 @@ class PyActorText3D:
     def _on_vk_rise(cls, vk):
         """Rising-edge handler.  Dispatches shortcuts, then falls through to
         ToUnicode for ordinary character entry (notepad's WM_CHAR semantics)."""
+        owner = cls._key_owner()
+        if owner is not None and cls._get_focused() is None:
+            try:
+                owner.on_vk(vk, cls._ctrl_down(), cls._shift_held(),
+                            cls._alt_down(), cls._vk_text)
+            except Exception as e:
+                ue.log_warning(f'PyActorText3D: keyboard owner key failed: {e!r}')
+            return
         sheet = cls._sheet()
         if cls._get_focused() is None and sheet is None:
             return
@@ -2348,8 +2356,17 @@ class PyActorText3D:
         return module.active() if module is not None else None
 
     @classmethod
+    def _key_owner(cls):
+        """A keyboard owner that takes raw key presses through
+        ``on_vk(vk, ctrl, shift, alt, vk_text)`` (a focused web browser,
+        see pyactor_web_browser_input), or None."""
+        owner = PyActorGlobalClick.get_keyboard_owner()
+        return owner if hasattr(owner, 'on_vk') else None
+
+    @classmethod
     def _keys_wanted(cls):
-        return cls._get_focused() is not None or cls._sheet() is not None
+        return (cls._get_focused() is not None or cls._sheet() is not None
+                or cls._key_owner() is not None)
 
     # Numpad scan codes (no E0 prefix) -> VK when NumLock is on.  Raw Input
     # may report the navigation VK (Home/Up/...) for these; ToUnicode needs

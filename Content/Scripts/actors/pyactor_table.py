@@ -18,6 +18,8 @@ Change the rendered table at runtime:
     actor.get_py_proxy().set_table(new_table)
 """
 
+import sys
+
 import unreal_engine as ue
 from unreal_engine_tools import get_world
 
@@ -68,6 +70,11 @@ class PyActorTable:
             self._render()
 
     def end_play(self, reason):
+        # Python outlives PIE: a selection left holding the keyboard would
+        # take the next session's keys and move whatever reuses its actors.
+        module = sys.modules.get('ue_math.nd_table.sheet_selection')
+        if module is not None:
+            module.forget(getattr(self, 'renderer', None))
         if self.table_name:
             from ue_math.nd_table.ndtable import unregister_table
             unregister_table(self.table_name, getattr(self, '_table', None))

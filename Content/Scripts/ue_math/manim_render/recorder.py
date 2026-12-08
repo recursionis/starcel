@@ -7,6 +7,9 @@ Needs no OpenGL and no window. In *directory*:
 
     chunk_000.npz       where every actor is in every frame, see actors.py
     chunk_000.glb       meshes, for what has no simple actor (if there is any)
+    rings_000.glb       the mesh of a PowerRings (rings.py), before the first
+                        chunk that shows it; rows of kind rings say its number
+    frozen_000.glb      the same for a FrozenMesh (frozen.py), rows of kind frozen
     index.jsonl         {"run": ...}, different every time; one line per chunk,
                         as soon as that chunk exists; then {"done": ...} or
                         {"error": ...}
@@ -170,6 +173,12 @@ class Recorder:
         if self.n_frames + len(self.pending) >= MAX_SECONDS * self.fps:
             raise SceneTooLong(f'stopped after {MAX_SECONDS} s of animation')
         prims, parts = act.frame_actors(mobjects, camera_frame, self.cache, self.warn)
+        for prefix, new in (('rings', self.cache.new_rings), ('frozen', self.cache.new_frozen)):
+            for number, part in new:
+                data, _ = geo.write_glb([[part]])
+                with open(os.path.join(self.directory, f'{prefix}_{number:03d}.glb'), 'wb') as fh:
+                    fh.write(data)
+            new.clear()
         self.pending.append(parts)
         self._actors(prims)
         self.cameras.append(geo.camera_matrix(camera_frame))
@@ -200,7 +209,18 @@ class Recorder:
         """Bounds, in manim coordinates."""
         ends = (p.row[0:3], p.row[6:9]) if p.kind == 'spline' else (p.row[0:3],)
         half = 0.0 if p.kind == 'spline' else float(max(p.row[6:9]))
-        if p.kind != 'spline':
+        if p.kind == 'rings':
+            # as far as the rings reach (Limit * Unit), within their box
+            q = dict(zip(act.RING_PARAMS, p.row[9:]))
+            reach = float(q['Limit'] * q['Unit'])
+            lo = np.maximum((q['X0'], q['Y0']), -reach) * act.UNIT
+            hi = np.minimum((q['X1'], q['Y1']), reach) * act.UNIT
+            ends = [p.row[0:3] + act.TO_UE @ (x, y, 0) for x in (lo[0], hi[0])
+                    for y in (lo[1], hi[1])]
+            half = 0.0
+        elif p.kind == 'frozen':
+            ends, half = (p.row[12:15], p.row[15:18]), 0.0      # its box
+        elif p.kind != 'spline':
             half *= 0.5 if p.kind == 'text' else 50.0
         for e in ends:
             q = np.array(e) @ act.TO_UE / act.UNIT

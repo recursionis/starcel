@@ -524,16 +524,16 @@ class MoreGanjaExamples(unittest.TestCase):
             pr = draw(alg, *subjects, **opts)
             self.assertEqual(pr[0].text, 'identity' if name == 'identity'
                              else 'reflection in a ' + name)
-            self.assertGreater(sum(p.kind == 'point' for p in pr), 60, name)
+            self.assertGreater(sum(len(p.pts) for p in pr if p.kind == 'cloud'), 60, name)
 
     def test_point_array_fast_path_matches(self):
         pts = np.random.default_rng(1).random((3, 20))
         cloud = up(C3, *pts)
         fast = draw(C3, cloud, conformal=True)
         slow = [p for x in cloud for p in draw(C3, x, conformal=True)]
-        self.assertEqual(len(fast), 20)
-        np.testing.assert_allclose([p.pts[0] for p in fast], [p.pts[0] for p in slow])
-        np.testing.assert_allclose([p.pts[0] for p in fast], pts.T, atol=1e-9)
+        self.assertEqual([p.kind for p in fast], ['cloud'])
+        np.testing.assert_allclose(fast[0].pts, [p.pts[0] for p in slow])
+        np.testing.assert_allclose(fast[0].pts, pts.T, atol=1e-9)
         spheres = cloud - 0.1 * inf(C3)
         self.assertIsNone(Model(C3, ga_graph._options({})).point_array(spheres))
 
@@ -591,6 +591,10 @@ class FakeSections(ga_graph._Sections):
         self.actor, self.comp = self.factory._add(Vec()), FakeComponent()
         self.factory.root = self.actor
 
+    def clouds(self, groups):
+        """Instances need Unreal: only what would be drawn is kept."""
+        self.cloud = groups
+
     def update(self, groups):
         from ue_math import plot_components as pc
         self.groups = {look: key for look, (key, _) in groups.items()}
@@ -626,6 +630,21 @@ class FakeView(UnrealGraph):
 
     def _set_axes(self, actor, m):
         actor.axes = m
+
+    def _make_button(self):
+        """button=True: a sphere without sphere_buttons; colour: the state shown"""
+        self.button = types.SimpleNamespace(uobject=FakeActor(Vec()), color=None)
+        self._color_button()
+        return self.button
+
+    def _color_button(self):
+        if self.button is not None:
+            self.button.color = self.state
+
+    def _drop_button(self):
+        if self.button is not None:
+            self.button.uobject.dead = True
+        self.button = None
 
     def _make_factory(self):
         self._FVector = Vec
@@ -680,6 +699,103 @@ class View(unittest.TestCase):
     def test_function_results_are_not_draggable(self):
         g = self.view(P2, lambda: pt2(0, 0), 0xFF)
         self.assertIsNone(g._ticker)
+
+    # the sphere of an animated graph (button=True)
+
+    def played(self, example, **kw):
+        clock = ga_graph.PlayClock()
+        alg, subjects, opts = example(clock=clock, **kw)
+        g = self.view(alg, *subjects, **{**opts, 'button': True, 'clock': clock})
+        refreshes = []
+        real = g.refresh
+        g.refresh = lambda: (refreshes.append(1), real())[1]
+        return g, clock, refreshes
+
+    def test_still_until_the_sphere_is_clicked(self):
+        g, clock, refreshes = self.played(ga_graph.pga3d_rigid_body)
+        motor = g.subjects[0].state[0]
+        self.assertEqual((g.state, g.button.color), ('ready', 'ready'))
+        for _ in range(10):
+            g._tick(1 / 30)
+        self.assertEqual((clock(), refreshes), (0.0, []))   # not drawn again either
+        self.assertIs(g.subjects[0].state[0], motor)
+        g.click()
+        self.assertEqual((g.state, g.button.color), ('playing', 'playing'))
+        for _ in range(10):
+            g._tick(1 / 30)
+        self.assertAlmostEqual(clock(), 10 / 30)
+        self.assertEqual(len(refreshes), 10)
+        self.assertIsNot(g.subjects[0].state[0], motor)       # the body moved
+        g.click()
+        self.assertEqual((g.state, g.button.color), ('paused', 'paused'))
+        g._tick(1 / 30)
+        self.assertAlmostEqual(clock(), 10 / 30)
+        g.click()
+        self.assertEqual(g.state, 'playing')
+        g._tick(5.0)                                          # a hitch isn't a jump
+        self.assertAlmostEqual(clock(), 10 / 30 + ga_graph.PlayClock.MAX_STEP)
+
+    def test_sphere_sits_outside_the_ball_and_follows(self):
+        g, _, _ = self.played(ga_graph.pga3d_rigid_body)
+        centre, radius = g._ball()
+        at = lambda: np.array([g.button.uobject.loc.x, g.button.uobject.loc.y,
+                               g.button.uobject.loc.z])
+        off = at() - centre
+        self.assertGreater(np.linalg.norm(off), radius)
+        self.assertLess(off[1], 0)                            # left, seen along +X
+        self.assertLess(off[2], 0)                            # and low
+        g.factory.root.set_actor_location(Vec(100, 500, 0))
+        g._tick(1 / 30)
+        np.testing.assert_allclose(at() - g._ball()[0], off)
+        button = g.button
+        g.clear()
+        self.assertTrue(button.uobject.dead)
+
+    def test_only_animated_graphs_get_a_sphere(self):
+        g = self.view(P3, pt3(0, 0, 0), button=True)
+        self.assertIsNone(g.button)
+
+    def test_reflections_resume_with_the_next_one(self):
+        g, clock, _ = self.played(ga_graph.cga3d_reflections, n=40)
+        label = lambda: [p.text for p in g.prims if p.kind == 'text'][0]
+        self.assertEqual(label(), 'reflection in a sphere')
+        g.click()                                             # starts it
+        self.assertEqual((g.state, label()), ('playing', 'reflection in a sphere'))
+        g.click()                                             # pauses it
+        self.assertEqual((g.state, label()), ('paused', 'reflection in a sphere'))
+        g.click()                                             # the next one plays
+        self.assertEqual((g.state, label()), ('playing', 'reflection in a plane'))
+        for _ in range(len(ga_graph.REFLECTIONS) - 2):
+            g.click()
+            g.click()
+        self.assertEqual((g.state, label()), ('playing', 'identity'))
+        g.click()
+        g.click()
+        self.assertEqual((g.state, label()), ('playing', 'reflection in a sphere'))
+
+    def test_the_identity_moves_too(self):
+        """Its points stay put, as their images are themselves: they grow and
+        shrink instead (ganja's fade)."""
+        g, clock, _ = self.played(ga_graph.cga3d_reflections, reflection='identity',
+                                  n=40)
+        g.click()
+        (look, (at, radii)), = g._sections.cloud.items()
+        self.assertAlmostEqual(look[1], 0.25)                 # opacity
+        self.assertTrue((radii >= 0).all() and (radii <= g._radius(g.prims[-1])).all())
+        g._tick(0.2)
+        (_, (later, grown)), = g._sections.cloud.items()
+        np.testing.assert_allclose(later, at, atol=1e-6)
+        self.assertGreater(np.abs(grown - radii).max(), 0.5)  # UU
+
+    def test_show_holds_animated_examples(self):
+        g = ga_graph.show('pga3d_rigid_body')
+        self.assertIsInstance(g.opts['clock'], ga_graph.PlayClock)
+        self.assertEqual((g.opts['button'], g.state), (True, 'ready'))
+        g = ga_graph.show('pga3d_rigid_body', button=False)
+        self.assertIsNone(g.opts['clock'])
+        self.assertEqual(g.state, 'playing')
+        g = ga_graph.show('pga3d_points_and_lines')
+        self.assertFalse(g.opts['button'])
 
     def test_points_made_anew_are_not_draggable(self):
         B = pt2(1, 0)
@@ -769,7 +885,11 @@ class View(unittest.TestCase):
             labels = [s['actor'] for s in g._pool['text']]
             self.assertEqual(g.factory._spawned, [g._mesh_actor] + labels)
             drawn = sum(len(k) for k in g._sections.groups.values())
-            self.assertEqual(drawn, sum(p.kind != 'text' for p in g.prims))
+            self.assertEqual(drawn, sum(p.kind not in ('text', 'cloud') for p in g.prims))
+            # clouds: instances, in components of the same actor
+            clouds = getattr(g._sections, 'cloud', {})
+            self.assertEqual(sum(len(c) for c, _ in clouds.values()),
+                             sum(len(p.pts) for p in g.prims if p.kind == 'cloud'))
 
     def test_recentring_while_dragging(self):
         A = pt3(0, 0, 0)
@@ -868,6 +988,17 @@ class View(unittest.TestCase):
             self.aim_world(g, m, (0, 0, 0), False)
             self.aim_world(g, m, (0, 100, 0), False)
             np.testing.assert_array_equal(g.model.turn, turned)
+
+    def test_a_press_on_a_sphere_is_its_click_only(self):
+        g, m = self.view(P3, pt3(0, 0, 1)), ga_graph.Mouse()
+        m.TURNS = True
+        o, eye = g.factory.origin, np.array([-700., 0, 0])
+        d = np.array([o.x, o.y + 60, o.z + 60]) - eye
+        d /= np.linalg.norm(d)
+        m.update([g], eye, d, np.array([1., 0, 0]), True, busy=True)
+        self.assertIsNone(m.turning)
+        m.update([g], eye, d, np.array([1., 0, 0]), True)      # still the same press
+        self.assertIsNone(m.turning)
 
     def aim_world(self, g, mouse, offset, down, eye=(-700., 0., 0.), forward=(1., 0, 0)):
         o = g.factory.origin

@@ -135,7 +135,7 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 import numpy as np
 
 import ue_math.plot_components as pc
-from ue_math import plot_clip
+from ue_math import plot_clip, quat
 from ue_math.plot_interact import IMAGE_BUDGET, PlotInteraction
 import ue_math.ue_math_color as umc
 from ue_math.ue_math_core import (
@@ -1425,6 +1425,8 @@ class UnrealActorFactory:
                 actor = self.world.actor_spawn(bp, p)
                 t3d = actor.get_actor_component('Text3DComponent')
                 if t3d:
+                    import display_settings
+                    display_settings.paint_text(t3d)
                     t3d.Text = text
                     try:
                         sz = max(1.0, size) * 0.25
@@ -1780,6 +1782,12 @@ class MathPlotter(PlotInteraction):
         self._repaint = None        # colours set by recolor(), when drawn again
         self._images: List[Tuple] = []
         self._pixel_cost: Dict[int, float] = {}     # seconds, by item
+        self._reveal: Optional[int] = None  # animate(): items drawn; None = all
+        self._script = None                 # animate()'s running steps
+        self._anim = None                   # (steps, interval), to play again
+        self._anim_ticker = None
+        self._play_state = 'ready'          # or 'playing', 'paused'
+        self._button = None                 # animate()'s play sphere
         self._init_interaction()
 
         if self.debug:
@@ -1873,13 +1881,19 @@ class MathPlotter(PlotInteraction):
     # ══ 2D PLOTS ══
 
     def plot(self, f, x_range: Vec2 = None, n: int = 128,
-             show_inflections: bool = False, **kw) -> 'MathPlotter':
-        """y = f(x) explicit curve."""
+             show_inflections: bool = False, adaptive: bool = True,
+             **kw) -> 'MathPlotter':
+        """y = f(x) explicit curve.
+
+        adaptive=False samples exactly n even points instead of refining
+        where the curve bends; use it for chaotic curves, which would
+        otherwise refine to full depth everywhere.
+        """
         fn = self._resolve_fn(f, ('x',))
         x_range = x_range or self.bounds.x_range
         style = self._next_style(**kw)
         self._queue.append(dict(type='plot', fn=fn, x_range=x_range,
-                                n=n, style=style,
+                                n=n, style=style, adaptive=adaptive,
                                 show_inflections=show_inflections))
         if self.debug: print(f"{_P}queued plot x={x_range}")
         return self
@@ -2355,7 +2369,8 @@ class MathPlotter(PlotInteraction):
                     self.grid_renderer.render_tick_labels(spacing=sp)
         self.factory.note = {}
 
-        for item in self._queue:
+        queue = self._queue if self._reveal is None else self._queue[:self._reveal]
+        for item in queue:
             item = self._shown_part(item)
             if item is None:
                 continue
@@ -2437,8 +2452,213 @@ class MathPlotter(PlotInteraction):
         pos[k] = end(k, basis[k][up] > 0, 0.6)
         return tuple(pos)
 
+    # ══ ANIMATION ══
+
+    _STEPS = ('reveal', 'pause', 'turn')
+
+    def animate(self, interval: float = 0.5, steps=None,
+                button: bool = False) -> 'MathPlotter':
+        """
+        Like show(), but what is queued appears bit by bit. The grid, title
+        and labels are there from the start. *steps* run in order:
+
+            ('reveal', n)        the next n queued items, in the order they
+                                 were queued, *interval* seconds apart
+            ('pause', seconds)
+            ('turn', axis, degrees, seconds)
+                                 turn the whole plot about the axis 'x', 'y'
+                                 or 'z' had when it was drawn, easing in and
+                                 out; +90 about 'x' turns +y to where +z was
+
+        The default reveals everything. Items no step reveals appear at the
+        end. Offline all the steps run at once.
+
+        button: in the world, wait for a click on a sphere at the plot's
+        lower left, coloured as manim's scenes' are (green ready, amber
+        playing, blue paused). A click plays, pauses and resumes; once it is
+        over, the next plays it again from the start.
+        """
+        steps = [('reveal', len(self._queue))] if steps is None else list(steps)
+        for step in steps:
+            if step[0] not in self._STEPS or (step[0] == 'turn'
+                                              and step[1] not in ('x', 'y', 'z')):
+                raise ValueError(f"unknown animate step {step!r}; steps are "
+                                 "('reveal', n), ('pause', s), "
+                                 "('turn', 'x'|'y'|'z', degrees, s)")
+        self._stop_animation()
+        self._anim = (steps, interval)
+        self._reveal = 0
+        self.show()
+        if not (UE_AVAILABLE and self.world):
+            self._script = self._play(steps, interval)
+            if self._advance(None):
+                while self._advance(math.inf):
+                    pass
+            return self
+        if button:
+            self._make_button()
+            self._set_play_state('ready')
+        else:
+            self._script = self._play(steps, interval)
+            if not self._advance(None):
+                return self
+            self._play_state = 'playing'
+        from unreal_engine_tools import tickers     # removed by Main.end_play
+        self._anim_ticker = ue.add_ticker(self._animate_tick, 0.0)
+        tickers.append(self._anim_ticker)
+        return self
+
+    def click(self):
+        """animate()'s sphere: play from the start, pause, resume."""
+        if self._play_state == 'playing':
+            state = 'paused'
+        elif self._play_state == 'paused':
+            state = 'playing'
+        else:
+            self._rewind()
+            self._script = self._play(*self._anim)
+            state = 'playing' if self._advance(None) else 'ready'
+        self._set_play_state(state)
+
+    def _rewind(self):
+        """As animate() left it: nothing revealed, not turned."""
+        self.rotation = quat.IDENTITY
+        if self._reveal != 0:
+            self._reveal = 0
+            self.redraw()                   # the grid, and nothing else
+
+    def _set_play_state(self, state: str):
+        self._play_state = state
+        if self._button is not None:
+            self._button.show_state(state)
+
+    def _make_button(self):
+        """A play sphere at the plot's lower left, as a manim scene has. It is
+        not one of the plot's actors, so it stays put when the plot turns."""
+        from system_tools.sphere_buttons import COLORS, SphereButton
+        b = self.bounds
+        f = UnrealActorFactory(self.world, self.factory.origin, instanced=False)
+        at = b.to_uu(b.x_range[0] - 0.5, b.y_range[0] + 0.3, 0.0)
+        sphere = f.spawn_sphere(at, max(0.3 * b.home[3], 10.0), COLORS['ready'])
+        if sphere is None:
+            raise RuntimeError('could not spawn the play sphere')
+        self._button = SphereButton(sphere, 'plot', self.click, f._last_mid)
+
+    def reveal_next(self) -> bool:
+        """animate(): draw the next queued item. False once all are drawn."""
+        if self._reveal is None:
+            return False
+        if self._reveal >= len(self._queue):
+            self._reveal = None
+            return False
+        kind = self._queue[self._reveal].get('type', '?')
+        item = self._shown_part(self._queue[self._reveal])    # None: out of view
+        self._reveal += 1
+        f = self.factory
+        mode = f.mesh_mode
+        zoom, shift = self._drawn
+        if mode == 'glb' and (zoom != 1.0 or shift.any()):
+            f.mesh_mode = 'mesh_section'    # as redraw() draws the zoomed view
+        try:
+            if item is not None:
+                self._render(item)
+            f.flush_glb()
+        except Exception as e:
+            self.render_errors.append(f"{kind}: {e}")
+            print(f"{_P}ERROR revealing {kind}: {e}")
+            if self.adv:
+                traceback.print_exc()
+        finally:
+            f.mesh_mode = mode
+        self._grab_cache = self._tip_cache = None
+        if self._pivots is not None:
+            self._sync()            # turn and zoom it with the rest
+        if self._reveal >= len(self._queue):
+            self._reveal = None
+        return self._reveal is not None
+
+    def _play(self, steps, interval):
+        """animate()'s steps. Each yield waits for a frame and gets its dt."""
+        def wait(seconds):
+            t = 0.0
+            while t < seconds:
+                t += yield
+        for step in steps:
+            if step[0] == 'reveal':
+                for _ in range(step[1]):
+                    if self._reveal is None:
+                        break
+                    self.reveal_next()
+                    yield from wait(interval)
+            elif step[0] == 'pause':
+                yield from wait(step[1])
+            else:
+                yield from self._turn(*step[1:])
+        while self._reveal is not None:
+            self.reveal_next()
+
+    def _turn(self, axis, degrees, seconds):
+        q0 = self.rotation
+        about = getattr(self.bounds, '_o' + axis)       # as first drawn
+        angle = math.radians(degrees)
+        t = 0.0
+        while True:
+            s = min(t / seconds, 1.0) if seconds > 0 else 1.0
+            s = s * s * (3 - 2 * s)                     # ease in and out
+            self.rotation = quat.mul(quat.axis_angle(about, angle * s), q0)
+            if s >= 1.0:
+                return
+            t += yield
+
+    def _advance(self, dt) -> bool:
+        """Run animate() *dt* seconds on (None: start). False once over."""
+        if self._script is None:
+            return False
+        try:
+            if dt is None:
+                next(self._script)
+            else:
+                self._script.send(dt)
+            return True
+        except StopIteration:
+            self._script = None
+            return False
+
+    def _animate_tick(self, dt) -> bool:
+        try:
+            if self._anim_ticker is not None:
+                if self._button is not None:
+                    self._button.tick(dt)
+                # At most 0.1 s a frame, so a slow reveal doesn't make turns jump
+                if self._play_state != 'playing' or self._advance(min(dt, 0.1)):
+                    return True
+                if self._button is not None:        # over: a click replays it
+                    self._set_play_state('ready')
+                    return True
+        except Exception:
+            # Typically the level went away under us
+            print(_P + 'animate stopped:\n' + traceback.format_exc())
+        self._stop_animation()
+        return False
+
+    def _stop_animation(self):
+        """Stop animate(). Its ticker is removed once, here or by end_play."""
+        self._reveal = None
+        self._script = None
+        self._play_state = 'ready'
+        ticker, self._anim_ticker = self._anim_ticker, None
+        if ticker is not None:
+            from unreal_engine_tools import tickers
+            if ticker in tickers:           # else end_play removed it already
+                tickers.remove(ticker)
+                ue.remove_ticker(ticker)
+        button, self._button = self._button, None
+        if button is not None:
+            button.destroy()
+
     def clear(self) -> 'MathPlotter':
         """Destroy all spawned actors and reset queue."""
+        self._stop_animation()
         self._teardown_interaction()
         self.factory.destroy_all()
         self._queue.clear()
@@ -2600,7 +2820,8 @@ class MathPlotter(PlotInteraction):
                                   tolerance=style.linewidth*0.05 / self.bounds.zoom,
                                   debug=self.debug,
                                   advanced_debug=self.adv)
-        segs = sub.subdivide_explicit_2d(fn, x_range[0], x_range[1], n)
+        segs = sub.subdivide_explicit_2d(fn, x_range[0], x_range[1], n,
+                                         refine=item.get('adaptive', True))
 
         if self.debug:
             total = sum(len(s.points) for s in segs)

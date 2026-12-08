@@ -3,7 +3,8 @@ worker.py - records manim scenes in a Python process of its own.
 
 Started by client.py with a pipe on stdin; every line is a job:
     {"dir": ..., "path": scene file, "scene": class name or null, "fps": 30}
-It ends when the pipe is closed, so it can't outlive Unreal.
+It ends when the pipe is closed, so it can't outlive Unreal. client.py runs
+several (--slot 0, 1, ...), and gives each the next job when it is free.
 
 By hand:
     python worker.py scenes.py MyScene [--out DIR] [--fps 30]
@@ -37,10 +38,16 @@ def cache_root() -> str:
     return os.path.join(os.path.dirname(os.path.dirname(SCRIPTS)), 'Saved', 'Manim')
 
 
-def setup(root: str):
-    """Imports manim (seconds)."""
+def log_name(slot: int) -> str:
+    """Where client.py sends the output of worker *slot*."""
+    return 'worker.log' if slot == 0 else f'worker{slot + 1}.log'
+
+
+def setup(root: str, slot: int = 0):
+    """Imports manim (seconds). Each worker of client.py has its own folder
+    for manim's SVG and point files: they are written without a lock."""
     from ue_math.manim_render import compat
-    compat.install(os.path.join(root, 'tmp'))
+    compat.install(os.path.join(root, 'tmp' if slot == 0 else f'tmp{slot + 1}'))
 
 
 def load_module(path: str):
@@ -135,14 +142,15 @@ def prune(root: str, limit: int = CACHE_LIMIT):
         total -= size
 
 
-def serve():
+def serve(slot: int = 0):
     root = cache_root()
     os.makedirs(root, exist_ok=True)
-    try:
-        prune(root)
-    except OSError as e:
-        print('cache not pruned:', e, flush=True)
-    setup(root)
+    if slot == 0:                       # one is enough
+        try:
+            prune(root)
+        except OSError as e:
+            print('cache not pruned:', e, flush=True)
+    setup(root, slot)
     print('ready', flush=True)
     for line in sys.stdin:
         line = line.strip()
@@ -163,11 +171,12 @@ def main():
     ap.add_argument('--fps', type=int, default=30)
     ap.add_argument('--examples', action='store_true')
     ap.add_argument('--serve', action='store_true')
+    ap.add_argument('--slot', type=int, default=0, help='which worker of client.py')
     args = ap.parse_args()
     # manim and its libraries look at sys.argv too
     sys.argv[1:] = []
     if args.serve:
-        return serve()
+        return serve(args.slot)
     path = os.path.join(HERE, 'examples.py') if args.examples else args.path
     if not path:
         ap.error('a scene file, or --examples')

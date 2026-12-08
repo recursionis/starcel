@@ -29,6 +29,7 @@ compat.install(os.path.join(TMP, 'tmp'))
 
 from manimlib import *                                              # noqa: E402
 from manimlib.mobject.boolean_ops import Difference                 # noqa: E402
+from ue_math.manim_render import frozen, rings                      # noqa: E402
 from ue_math.manim_render.recorder import record_scene              # noqa: E402
 
 SCENES = '--scenes' in sys.argv
@@ -525,6 +526,353 @@ class Recorder(unittest.TestCase):
         self.assertIn('sounds', record(scene(construct))[1].done['warnings'][0])
 
 
+class Rings(unittest.TestCase):
+    """PowerRings: one mesh, bent and coloured on the GPU by M_ManimRings,
+    whose HLSL is rings.warp() and rings.colors()."""
+
+    ARGS = dict(rings=12, radius=3.0, unit=1.5, limit=6.0, samples=61)
+    LOOK = dict(hue=(0.1, -0.7), saturation=0.7, lightness=0.6)
+
+    def make(self, n, **kw):
+        return rings.PowerRings(n=n, **dict(self.ARGS, **self.LOOK, **kw))
+
+    def test_points_are_the_rings_carried_along(self):
+        m = self.make(1.3, scale_of=lambda n: n / 2.6, shift=1.0, turn=0.7)  # scale 0.5
+        r = rings.ring_radii(12, 3.0) * 0.5
+        want = rings.carried(r, rings.angles(61), 1.3, 1.0, 0.7).reshape(-1)
+        pts = m.get_points()
+        anchors = (pts[0::3, 0] + 1j * pts[0::3, 1]) / 1.5
+        near = np.abs(anchors[:, None] - want[None, :])
+        self.assertLess(near.min(axis=1).max(), 1e-9)
+        self.assertLess(np.abs(anchors).max(), 6.0)
+        ring = near.argmin(axis=1) // 61            # each point has its ring's colour
+        np.testing.assert_allclose(m.data['stroke_rgba'][0::3, :3],
+                                   rings.colors(r, 0.1, -0.7, 0.7, 0.6)[ring])
+
+    def test_colors_are_manims(self):
+        r = np.linspace(0, 5, 501)
+        want = [color_to_rgb(Color(hsl=((0.1 - 0.7 * x) % 1.0, 0.7, 0.6))) for x in r]
+        np.testing.assert_allclose(rings.colors(r, 0.1, -0.7, 0.7, 0.6), want, atol=1e-9)
+
+    def test_the_bent_mesh_is_the_rings(self):
+        half = 0.02
+        part = rings.ring_mesh(12, 3.0, 1.5, 61, half, np.ones((12, 3)))
+        self.assertEqual(part.verts.shape, (12 * 61 * 2, 3))
+        self.assertEqual(len(part.tris), 12 * 60 * 2)
+        for n, scale, shift, turn in ((-4, 0.3, 0, 0), (-1.5, 1, 0, 0), (0, 1, 0, 0),
+                                      (0.5, 0.6, 0, 0), (2.7, 1, 0, 0), (5, 1, 0, 0),
+                                      (-0.04, 1, 1, 2.0), (0.04, 0.8, 1, -4.0)):
+            got = rings.warp(part.verts, n, 1.5, 12, 3.0, scale, 6.0, half, shift,
+                             turn).reshape(12, 61, 2, 2)
+            want = rings.carried(rings.ring_radii(12, 3.0) * scale, rings.angles(61), n,
+                                 shift, turn) * 1.5
+            inside = np.abs(want) < 6.0 * 1.5
+            centre = got.mean(axis=2)
+            np.testing.assert_allclose((centre[..., 0] + 1j * centre[..., 1])[inside],
+                                       want[inside], atol=1e-9)
+            width = np.linalg.norm(got[:, :, 1] - got[:, :, 0], axis=-1)
+            np.testing.assert_allclose(width[inside], 2 * half, rtol=1e-6)
+            self.assertLessEqual(np.linalg.norm(got, axis=-1).max(), 6.0 * 1.5 + half + 1e-9)
+
+    def test_one_actor_for_all_the_rings(self):
+        m = self.make(2.0, center=(1, -0.5, 0), scale_of=lambda n: n / 4, shift=1.0,
+                      turn=0.25, stroke_width=2, stroke_opacity=0.5)
+        cache = geo.PartCache()
+        prims, parts = actors.frame_actors([m], CameraFrame(), cache, self.fail)
+        self.assertEqual([p.kind for p in prims], ['rings'])
+        self.assertEqual(parts, [])
+        row = prims[0].row
+        self.assertEqual(len(row), actors.COLUMNS['rings'])
+        p = dict(zip(actors.RING_PARAMS, row[9:]))
+        self.assertEqual([p[k] for k in ('N', 'Unit', 'Rings', 'Radius', 'Scale', 'Shift',
+                                         'Turn', 'Limit', 'Opacity', 'HueOffset',
+                                         'HuePerUnit', 'Saturation', 'Lightness')],
+                         [2.0, 1.5, 12, 3.0, 0.5, 1.0, 0.25, 6.0, 0.5, 0.1, -0.7, 0.7, 0.6])
+        self.assertAlmostEqual(p['HalfWidth'], geo.STROKE_UNIT)     # as in manim
+        np.testing.assert_allclose(manim(row[0:3])[:2], (1, -0.5))
+        w, h = CameraFrame().get_shape()            # the frame, from the centre
+        np.testing.assert_allclose([p['X0'], p['Y0'], p['X1'], p['Y1']],
+                                   [-w / 2 - 1, -h / 2 + 0.5, w / 2 - 1, h / 2 + 0.5])
+        self.assertEqual([k for k, _ in cache.new_rings], [0])
+        cache.new_rings.clear()
+        m.set_n(2.5, turn=0.5)
+        prims, _ = actors.frame_actors([m], CameraFrame(), cache, self.fail)
+        p = dict(zip(actors.RING_PARAMS, prims[0].row[9:]))
+        self.assertEqual((p['N'], p['Scale'], p['Turn'], prims[0].row[-1]),
+                         (2.5, 0.625, 0.5, 0))          # the same mesh
+        self.assertEqual(cache.new_rings, [])
+
+    def test_mesh_is_written_once_then_only_n(self):
+        args = self.ARGS
+
+        def construct(self):
+            t = ValueTracker(0)
+            m = rings.PowerRings(n=0, **args).add_updater(lambda m: m.set_n(t.get_value()))
+            self.add(m)
+            self.play(t.animate.set_value(2), rate_func=linear)
+        ok, r = record(scene(construct))
+        self.assertTrue(ok, r.error)
+        self.assertEqual(r.done['warnings'], [])
+        self.assertEqual(r.done['peak_actors'], 1)
+        files = sorted(f for f in os.listdir(r.directory) if f.startswith('rings_'))
+        self.assertEqual(files, ['rings_000.glb'])
+        with open(os.path.join(r.directory, files[0]), 'rb') as fh:
+            doc, array, _ = check_glb(self, fh.read())
+        pos = array(doc['meshes'][0]['primitives'][0]['attributes']['POSITION'])
+        self.assertEqual(len(pos), 12 * 61 * 2)
+        n = [f[0][9] for f in Recorder.frames(self, r, 'world_rings')]
+        np.testing.assert_allclose(n, np.linspace(0, 2, 31), atol=1e-5)
+        self.assertTrue(all(c['mesh'] is None for c in r.chunks))
+        np.testing.assert_allclose(r.done['bounds'], [[-64 / 9, -4, 0], [64 / 9, 4, 0]],
+                                   atol=1e-3)
+
+    def test_unreal_is_told_only_what_changed(self):
+        log = []
+
+        class Thing:
+            def __init__(self, name):
+                self.name = name
+
+            def __getattr__(self, call):
+                return lambda *args: log.append((self.name, call) + args)
+
+        class FakeStage:
+            meshes = {}
+
+            def spawn_mesh_actor(self, root):
+                actor = Thing('actor')
+                actor.StaticMeshComponent = Thing('comp')
+                return actor
+
+            def ring_mesh(self, number):            # loaded once, then the same
+                return self.meshes.setdefault(number, f'mesh {number}')
+
+        values = dict(N=0.5, Unit=1.5, Rings=12, Radius=3, Scale=1, Shift=1, Turn=0.5,
+                      Limit=6, HalfWidth=0.02,
+                      Opacity=0.5, X0=-7, Y0=-4, X1=7, Y1=4, HueOffset=0, HuePerUnit=-1,
+                      Saturation=0.6, Lightness=0.62)
+        row = np.array([0] * 6 + [1] * 3 + [values[k] for k in actors.RING_PARAMS] + [0], '<f4')
+        self.assertEqual(len(row), actors.COLUMNS['rings'])
+        saved = stage.transform, stage.Rings._material
+        stage.transform = lambda row: 'transform'
+        stage.Rings._material = lambda self: Thing('mid')
+        try:
+            item = stage.Rings(FakeStage(), None, 'rings')
+            log.clear()
+            item.set(row)
+            self.assertEqual(log[:3], [('comp', 'SetStaticMesh', 'mesh 0'),
+                                       ('comp', 'SetBoundsScale', 2.0),
+                                       ('comp', 'set_relative_transform', 'transform')])
+            self.assertEqual([c[2] for c in log[3:]], list(actors.RING_PARAMS))
+            log.clear()
+            row[9] = 0.75
+            item.set(row)
+            self.assertEqual(log, [('mid', 'set_material_scalar_parameter', 'N', 0.75)])
+            log.clear()
+            item.set(row)
+            self.assertEqual(log, [])
+        finally:
+            stage.transform, stage.Rings._material = saved
+
+    def test_material_builds(self):
+        """build_rings_material.build() against a fake Unreal: every parameter
+        there, every Custom node's names wired, the outputs connected."""
+        import re
+        import types
+        from unittest import mock
+        from ue_math.manim_render import build_rings_material as b
+        calls = []
+
+        class Obj:
+            def __init__(self, *args, **kw):
+                self.__dict__.update(kw)
+
+            def __getattr__(self, name):            # modify(), save_package(), ...
+                if name.startswith('__'):
+                    raise AttributeError(name)
+                return lambda *a: calls.append(name)
+
+        mat = type('Material', (Obj,), {})()
+        factory = type('MaterialFactoryNew', (Obj,), {'factory_create_new': lambda s, p: mat})
+
+        def module(name, special=None):
+            m = types.ModuleType(name)
+            m.__getattr__ = lambda attr: (special or {}).get(attr) or type(attr, (Obj,), {})
+            return m
+        ue = module('unreal_engine')
+        ue.load_object = lambda cls, path: None
+        ue.log = ue.log_warning = lambda *a: None
+        fakes = {'unreal_engine': ue,
+                 'unreal_engine.classes': module('unreal_engine.classes',
+                                                 {'MaterialFactoryNew': factory}),
+                 'unreal_engine.structs': module('unreal_engine.structs')}
+        with mock.patch.dict(sys.modules, fakes):
+            self.assertIs(b.build(), mat)
+        self.assertIn('save_package', calls)
+        kind = lambda n: type(n).__name__[len('MaterialExpression'):]   # noqa: E731
+        params = {n.ParameterName: n.DefaultValue for n in mat.Expressions
+                  if kind(n) == 'ScalarParameter'}
+        self.assertEqual(list(params), list(actors.RING_PARAMS) + ['Emissive'])
+        customs = {n.Description: n for n in mat.Expressions if kind(n) == 'Custom'}
+        self.assertEqual(sorted(customs), ['Clip', 'Color', 'Warp'])
+        for node in customs.values():
+            names = {i.InputName for i in node.Inputs}
+            used = {w for w in set(re.findall(r'[A-Za-z_]\w*', node.Code))
+                    if w in params or w in ('Pos', 'Here', 'Power')}
+            self.assertEqual(names, used, node.Description)
+            for i in node.Inputs:                   # params by their own name; N is Power
+                e = i.Input.Expression
+                if kind(e) == 'ScalarParameter':
+                    self.assertEqual(e.ParameterName, 'N' if i.InputName == 'Power'
+                                     else i.InputName)
+        wpo = mat.WorldPositionOffset.Expression
+        self.assertEqual((kind(wpo), wpo.TransformSourceType, wpo.TransformType),
+                         ('Transform', 1, 2))
+        self.assertIs(wpo.Input.Expression, customs['Warp'])
+        self.assertIs(mat.Opacity.Expression.A.Expression, customs['Clip'])
+        glow = mat.EmissiveColor.Expression.A.Expression
+        self.assertIs(glow.Input.Expression, customs['Color'])
+        self.assertEqual((mat.BlendMode, mat.ShadingModel, mat.TwoSided), (2, 0, True))
+
+
+class Frozen(unittest.TestCase):
+    """FrozenMesh: written once, then each frame only where its actor is."""
+
+    def make(self, n=40, **kw):
+        centres = np.random.default_rng(3).normal(size=(n, 3))
+        v, t = frozen.tetrahedra(centres, 0.05)
+        return frozen.FrozenMesh(v, t, np.linspace(0.2, 1, len(v))[:, None] * [1, 0.5, 0.2], **kw)
+
+    @staticmethod
+    def placed(row, part):
+        """Where Unreal puts the .glb's vertices: glTFRuntime's TO_UE * UNIT,
+        then the actor's scale, rotation and location (manim coordinates)."""
+        local = part.verts @ actors.TO_UE.T * actors.UNIT
+        R = client.rotator_matrix(*row[3:6])
+        return manim(row[0:3] + (local * row[6:9]) @ R.T)
+
+    def test_tetrahedra_face_outwards(self):
+        v, t = frozen.tetrahedra([[0, 0, 0], [1, 2, 3]], [0.1, 0.2])
+        self.assertEqual((v.shape, t.shape), ((8, 3), (8, 3)))
+        f = v[t]
+        normal = np.cross(f[:, 1] - f[:, 0], f[:, 2] - f[:, 0])
+        middle = np.repeat(v.reshape(2, 4, 3).mean(axis=1), 4, axis=0)
+        self.assertTrue(((normal * (f.mean(axis=1) - middle)).sum(axis=1) > 0).all())
+        np.testing.assert_allclose(np.linalg.norm(v[4:] - (1, 2, 3), axis=1), 0.2)
+
+    def test_actor_goes_where_manim_moves_it(self):
+        for move in (lambda m: m,
+                     lambda m: m.shift(2 * RIGHT + DOWN),
+                     lambda m: m.stretch(0.25, 2, about_point=ORIGIN).rotate(0.7, axis=UP + RIGHT),
+                     lambda m: m.scale(1.5).rotate(2.0, axis=OUT).flip(),
+                     lambda m: m.stretch(0.0, 2, about_point=3 * OUT)):
+            m = move(self.make(opacity=0.5, glow=1.5))
+            cache = geo.PartCache()
+            prims, parts = actors.frame_actors([m], CameraFrame(), cache, self.fail)
+            self.assertEqual(([p.kind for p in prims], parts), (['frozen'], []))
+            row = prims[0].row
+            self.assertEqual(len(row), actors.COLUMNS['frozen'])
+            self.assertEqual(list(row[9:12]), [0.5, 1.5, 0])
+            (number, part), = cache.new_frozen
+            np.testing.assert_allclose(self.placed(row, part), m.get_points()[:m.count],
+                                       atol=1e-3)                 # MIN_SCALE when flat
+            here = manim(row[12:15]), manim(row[15:18])
+            lo, hi = np.minimum(*here), np.maximum(*here)
+            pts = m.get_points()[:m.count]
+            self.assertTrue((pts >= lo - 1e-9).all() and (pts <= hi + 1e-9).all())
+
+    def test_shear_is_left_out_with_a_warning(self):
+        m = self.make().rotate(0.6, axis=OUT).stretch(0.3, 0)
+        warnings = []
+        actors.frame_actors([m], CameraFrame(), geo.PartCache(), warnings.append)
+        self.assertIn('shear', warnings[0])
+
+    def test_invisible_has_no_actor(self):
+        m = self.make(opacity=0.0)
+        self.assertEqual(kinds(m), {})
+
+    def test_mesh_is_written_once_then_only_moved(self):
+        mesh = self.make(n=300, opacity=0.6)
+
+        def construct(self):
+            self.add(mesh)
+            self.play(mesh.animate.stretch(0.2, 2, about_point=ORIGIN).set_opacity(0.3),
+                      run_time=2, rate_func=linear)
+        ok, r = record(scene(construct, ThreeDScene))
+        self.assertTrue(ok, r.error)
+        self.assertEqual(r.done['warnings'], [])
+        self.assertEqual(r.done['peak_actors'], 1)
+        files = sorted(f for f in os.listdir(r.directory) if f.startswith('frozen_'))
+        self.assertEqual(files, ['frozen_000.glb'])
+        with open(os.path.join(r.directory, files[0]), 'rb') as fh:
+            doc, array, _ = check_glb(self, fh.read())
+        prim, = doc['meshes'][0]['primitives']
+        self.assertEqual(len(array(prim['attributes']['POSITION'])), 300 * 4)
+        self.assertTrue(all(c['mesh'] is None for c in r.chunks))
+        rows = [f[0] for f in Recorder.frames(self, r, 'world_frozen')]
+        self.assertEqual(len(rows), r.n_frames)
+        np.testing.assert_allclose([row[6] for row in rows],              # manim z is UE -X
+                                   np.linspace(1, 0.2, len(rows)), atol=0.01)
+        self.assertAlmostEqual(rows[-1][9], 0.3, delta=1 / 64)
+        self.assertEqual({row[11] for row in rows}, {0})
+        # Unreal loads the mesh with the chunk (ahead), not when it appears
+        loaded = []
+        s = stage.Stage(None, None)
+        s._kept_mesh = lambda name, directory=None: loaded.append((name, directory))
+        s.load(0, r.chunks[0], r.directory)
+        self.assertEqual(loaded, [('frozen_000.glb', r.directory)])
+
+    def test_unreal_is_told_only_what_changed(self):
+        log = []
+
+        class Thing:
+            def __init__(self, name):
+                self.name = name
+
+            def __getattr__(self, call):
+                return lambda *args: log.append((self.name, call) + args)
+
+        class FakeStage:
+            meshes = {}
+
+            def spawn_mesh_actor(self, root):
+                actor = Thing('actor')
+                actor.StaticMeshComponent = Thing('comp')
+                return actor
+
+            def frozen_mesh(self, number):
+                return self.meshes.setdefault(number, f'mesh {number}')
+
+        row = np.array([0] * 6 + [1] * 3 + [0.5, 1.0, 0] + [0] * 6, '<f4')
+        saved = stage.transform, stage.pc.make_mid
+        stage.transform = lambda row: 'transform'
+        stage.pc.make_mid = lambda comp, slot, color: log.append(('make_mid', color)) or Thing('mid')
+        try:
+            item = stage.Frozen(FakeStage(), None, 'frozen')
+            item.set(row)
+            self.assertEqual(log, [('comp', 'SetStaticMesh', 'mesh 0'),
+                                   ('comp', 'set_relative_transform', 'transform'),
+                                   ('make_mid', (1.0, 1.0, 1.0, 0.5)),
+                                   ('mid', 'set_material_scalar_parameter', 'Emissive', 1.0)])
+            log.clear()
+            item.set(row)
+            self.assertEqual(log, [])
+            row[8] = 0.5                                    # stretched: only the transform
+            item.set(row)
+            self.assertEqual(log, [('comp', 'set_relative_transform', 'transform')])
+            log.clear()
+            row[9] = 0.25                                   # fainter: the same material
+            item.set(row)
+            self.assertEqual(log, [('mid', 'set_material_scalar_parameter', 'Opacity', 0.25),
+                                   ('mid', 'set_material_scalar_parameter', 'Emissive', 1.0)])
+            log.clear()
+            row[9] = 1.0                                    # opaque: another material
+            item.set(row)
+            self.assertEqual(log[0], ('make_mid', (1.0, 1.0, 1.0, 1.0)))
+        finally:
+            stage.transform, stage.pc.make_mid = saved
+
+
 class WorkerProcess(unittest.TestCase):
 
     def job(self, code, name=None):
@@ -579,6 +927,166 @@ class WorkerProcess(unittest.TestCase):
         self.assertEqual(sorted(os.listdir(root)), ['new', 'unrelated'])
 
 
+class FakeProc:
+    """What Worker needs of a Popen."""
+
+    def __init__(self, slot):
+        self.slot, self.jobs, self.code, self.killed = slot, [], None, False
+        self.stdin = self
+
+    def write(self, data):
+        if self.code is not None or getattr(self, 'closed', False):
+            raise OSError('closed')
+        self.jobs.append(json.loads(data)['dir'])
+
+    def flush(self):
+        pass
+
+    def close(self):
+        self.closed = True
+
+    def poll(self):
+        return self.code
+
+    def terminate(self):
+        self.killed, self.code = True, 1
+
+
+class Pool(unittest.TestCase):
+    """client.Worker: which process records what, with fake processes."""
+
+    def setUp(self):
+        self.procs = []
+        self.pool = client.Worker(3, launch=self.launch)
+
+    def launch(self, slot):
+        self.procs.append(FakeProc(slot))
+        return self.procs[-1]
+
+    def job(self, name):
+        return dict(dir=name, path='x.py', scene=name, fps=30)
+
+    def given(self):
+        return [p.jobs for p in self.procs]
+
+    def test_jobs_run_side_by_side_then_wait_for_a_free_process(self):
+        users = [object() for _ in range(5)]
+        for u, name in zip(users, 'abcde'):
+            self.pool.submit(self.job(name), u)
+        self.assertEqual(self.given(), [['a'], ['b'], ['c']])
+        self.assertTrue(all(self.pool.running(u) for u in users))
+        self.pool.release(users[1])                 # b is done: d goes there
+        self.assertEqual(self.given(), [['a'], ['b', 'd'], ['c']])
+        self.pool.release(users[2])
+        self.assertEqual(self.given(), [['a'], ['b', 'd'], ['c', 'e']])
+        self.pool.release(users[0])                 # nothing waits: it ends
+        self.assertTrue(self.procs[0].closed)
+        self.assertFalse(self.procs[1].__dict__.get('closed'))
+        self.assertEqual(len(self.procs), 3)        # processes are reused
+
+    def test_same_directory_is_one_job(self):
+        u, v, w = object(), object(), object()
+        self.pool.submit(self.job('a'), u)
+        self.pool.submit(self.job('a'), v)
+        for name in 'bcd':
+            self.pool.submit(self.job(name), w if name == 'd' else object())
+        self.pool.submit(self.job('d'), u)          # u gives up a, waits for d
+        self.assertEqual(self.given(), [['a'], ['b'], ['c']])
+        self.pool.release(v)                        # a has nobody left
+        self.assertEqual(self.given(), [['a', 'd'], ['b'], ['c']])
+        self.assertEqual(self.pool.slots[0].users, {u, w})
+
+    def test_dead_process_is_noticed_and_replaced(self):
+        u, v = object(), object()
+        self.pool.submit(self.job('a'), u)
+        self.procs[0].code = 1
+        self.assertFalse(self.pool.running(u))
+        self.pool.release(u)
+        self.pool.submit(self.job('b'), v)
+        self.assertEqual(self.given(), [['a'], ['b']])
+        self.assertTrue(self.pool.running(v))
+
+    def test_closing_kills_only_when_the_last_player_goes(self):
+        u, v = object(), object()
+        self.pool.submit(self.job('a'), u)
+        self.pool.submit(self.job('b'), v)
+        self.pool.release(u, closing=True)
+        self.assertEqual([p.killed for p in self.procs], [False, False])
+        self.pool.release(v, closing=True)
+        self.assertEqual([p.killed for p in self.procs], [True, True])
+        self.assertFalse(self.pool.running())
+
+    def test_no_python(self):
+        def fail(slot):
+            raise RuntimeError('no external Python found')
+        pool = client.Worker(2, launch=fail)
+        u = object()
+        with self.assertRaises(RuntimeError):
+            pool.submit(self.job('a'), u)
+        self.assertEqual(pool.queue, [])
+        self.assertFalse(pool.running(u))
+
+    def test_one_process_failing_to_start_leaves_the_others(self):
+        def flaky(slot):
+            if slot == 1:
+                raise OSError('too many')
+            return self.launch(slot)
+        pool = client.Worker(2, launch=flaky)
+        users = [object() for _ in range(3)]
+        for u, name in zip(users, 'abc'):
+            pool.submit(self.job(name), u)
+        self.assertEqual(self.given(), [['a']])
+        self.assertTrue(all(pool.running(u) for u in users))
+        pool.release(users[0])
+        self.assertEqual(self.given(), [['a', 'b']])
+
+    def test_real_processes_record_at_once(self):
+        """Two worker.py processes, two scenes that take a few seconds each."""
+        code = ('from manimlib import *\nclass {0}(Scene):\n'
+                '    def construct(self):\n'
+                '        self.play(*[ShowCreation(Circle(radius=r))\n'
+                '                    for r in (1, 1.5, 2, 2.5)], run_time=6)\n')
+        jobs = [client.make_job(n, code=code.format(n), root=os.path.join(TMP, 'pool'))
+                for n in ('P', 'Q')]
+        logs, procs = [], []
+
+        def launch(slot):
+            log = open(os.path.join(TMP, f'pool{slot}.log'), 'w')
+            logs.append(log)
+            procs.append(subprocess.Popen(
+                [sys.executable, '-W', 'ignore', worker.__file__, '--serve', '--slot', str(slot + 1)],
+                stdin=subprocess.PIPE, stdout=log, stderr=log, cwd=TMP,
+                env=dict(os.environ, PYTHONDONTWRITEBYTECODE='1')))
+            return procs[-1]
+        pool = client.Worker(2, launch=launch)
+        users = [object(), object()]
+        try:
+            for j, u in zip(jobs, users):
+                pool.submit(j, u)
+            recordings = [client.Recording(j['dir']) for j in jobs]
+            began, ended = [None, None], [None, None]
+            deadline = time.monotonic() + 120
+            while not all(r.done or r.error for r in recordings):
+                self.assertLess(time.monotonic(), deadline, 'not recorded in time')
+                for i, r in enumerate(recordings):
+                    r.poll()
+                    if r.run and began[i] is None:
+                        began[i] = time.monotonic()
+                    if (r.done or r.error) and ended[i] is None:
+                        ended[i] = time.monotonic()
+                time.sleep(0.05)
+            self.assertEqual([r.error for r in recordings], [None, None])
+            # each began before the other ended
+            self.assertTrue(began[0] < ended[1] and began[1] < ended[0], (began, ended))
+        finally:
+            for u in users:
+                pool.release(u, closing=True)
+            for proc in procs:
+                proc.wait(30)
+            for log in logs:
+                log.close()
+
+
 class FakeView:
     """Records what a player asks of Unreal."""
 
@@ -618,7 +1126,7 @@ class FakeWorker:
     def release(self, user, closing=False):
         self.released.append((user, closing))
 
-    def running(self):
+    def running(self, user=None):
         return self.alive
 
 
@@ -785,9 +1293,40 @@ class World(unittest.TestCase):
                                 ('A', code, 15), ('A', code, 30))}
         self.assertEqual(len(dirs), 4)
 
+    def test_job_key_of_one_scene_ignores_the_others(self):
+        base = ('"""doc"""\nfrom manimlib import *\nEXAMPLES = ("A", "B")\nK = 2\n'
+                'def helper(x):\n    return x * K\n'
+                'def only_b():\n    return 1\n'
+                'class A(Scene):\n    def construct(self):\n        helper(1)\n'
+                'class B(Scene):\n    def construct(self):\n        only_b()\n')
+        path = os.path.join(TMP, 'keys.py')
+
+        def dirs(source):
+            with open(path, 'w') as fh:
+                fh.write(source)
+            return [client.make_job(s, path=path, root=TMP)['dir'] for s in 'AB']
+        a, b = dirs(base)
+        same = lambda src: [x == y for x, y in zip(dirs(src), (a, b))]
+        self.assertEqual(same(base.replace('"doc"', '"other doc"')), [True, True])
+        self.assertEqual(same(base.replace('("A", "B")', '("A", "B", "C")')
+                              + 'class C(Scene):\n    pass\n'), [True, True])
+        self.assertEqual(same(base.replace('K = 2\n', 'K = 2  # comment\n\n')), [True, True])
+        self.assertEqual(same(base.replace('return 1', 'return 2')), [True, False])
+        self.assertEqual(same(base.replace('x * K', 'x + K')), [False, True])
+        self.assertEqual(same(base.replace('K = 2', 'K = 3')), [False, False])
+        self.assertEqual(same(base.replace('helper(1)', 'helper(2)')), [False, True])
+        # a scene that is a subclass of another depends on it
+        sub = base + 'class D(B):\n    pass\n'
+        with open(path, 'w') as fh:
+            fh.write(sub)
+        d = client.make_job('D', path=path, root=TMP)['dir']
+        with open(path, 'w') as fh:
+            fh.write(sub.replace('return 1', 'return 2'))
+        self.assertNotEqual(client.make_job('D', path=path, root=TMP)['dir'], d)
+
     def test_example_names_exist(self):
         module = worker.load_module(client.EXAMPLES_PATH)
-        self.assertEqual(len(client.example_names()), 12)
+        self.assertEqual(len(client.example_names()), 18)
         for name in client.example_names():
             self.assertTrue(issubclass(worker.find_scene(module, name), Scene))
 

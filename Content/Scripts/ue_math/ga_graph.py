@@ -21,7 +21,9 @@ The subject list is the one ganja.js (and kingdon's own ``alg.graph``) uses:
                         top byte is transparency: 0xAARRGGBB, AA=00 is opaque.
     str                 label at the last element ('_...' is not drawn)
     MultiVector         drawn according to its algebra, see below. One holding an
-                        array of shape (n_coeffs, N) is drawn as N elements.
+                        array of shape (n_coeffs, N) is drawn as N elements; N
+                        finite CGA points as one cloud of sphere instances.
+    Particles(mv, sizes)  such a cloud, each point at its own size (not ganja's)
     [P, Q]              line segment;  [P, Q, R, ...]  polygon (triangle fan)
     function()          replaced by its result, each time the graph updates
     function(t)         t in 0..1: points -> curve, motors -> orbit of the origin
@@ -42,7 +44,11 @@ function returning one), h and p (heading / pitch), useUnnaturalLineDisplayForPo
 a world, so these turn the graph. Other browser options (gl, ...) are ignored.
 Options for Unreal:  uu (UU per unit, default 100), fps, planeSize, location
 (FVector), orientation ('wall': y up, z towards the viewer who looks along +X |
-'ground': z up, y forward), at (actor to draw next to), world, debug.
+'ground': z up, y forward), at (actor to draw next to), world, debug, button and
+clock: an animated graph with button=True is still until the sphere at its lower
+left is clicked, like a manim scene; see UnrealGraph.click. Its subjects should
+read the time from clock, a PlayClock, which only runs while it plays. show()
+draws the animated examples so.
 
 Inline in a Text3D code cell, where ``actor`` is the cell itself; running the
 cell again replaces its graph:
@@ -94,6 +100,7 @@ DEFAULTS = dict(
     pointRadius=1.0, fontSize=1.0, clip=2.0, planeSize=1.0, range=(-1.0, 1.0),
     camera=None, h=0.0, p=0.0, dual=False, conformal=None, ipns=False, no=None, ni=None, fps=30.0,
     location=None, orientation='wall', at=None, world=None, debug=False,
+    button=False, clock=None,
 )
 
 
@@ -101,7 +108,8 @@ DEFAULTS = dict(
 
 @dataclass
 class Prim:
-    """kind: 'point' | 'segment' | 'text' | 'polyline' | 'mesh'"""
+    """kind: 'point' | 'segment' | 'text' | 'polyline' | 'mesh' | 'cloud' (many
+    points alike, from a multivector array; drawn as instances, not draggable)"""
     kind:    str
     pts:     np.ndarray                  # (n, 3)
     color:   Tuple = (0.5, 0.5, 0.5)     # sRGB 0..1
@@ -115,6 +123,15 @@ class Prim:
     fixed:   bool = False                # not moved by the camera (titles)
     closed:  bool = False                # 'mesh' around a volume (spheres)
     outline: bool = False                # opaque whatever the current alpha
+    sizes:   Any = None                  # 'cloud': (n,) of each point, times width
+
+
+class Particles:
+    """A subject: a CGA point array (n_coeffs, N) drawn as a cloud whose points
+    have their own sizes, N numbers (1: the usual size, 0: not seen)."""
+
+    def __init__(self, mv, sizes):
+        self.mv, self.sizes = mv, np.asarray(sizes, float)
 
 
 class Unsupported(ValueError):
@@ -270,7 +287,9 @@ class Model:
         null = np.abs((v * v * self.metric[:, None]).sum(0)) < 1e-7 * (v * v).sum(0)
         if not (np.isfinite(v).all() and (np.abs(w) > _EPS * scale).all() and null.all()):
             return None                        # spheres, or points at infinity
-        return np.array([_pad3(c) for c in (v / w)[:self.d].T])
+        out = np.zeros((n, 3))
+        out[:, :self.d] = (v / w)[:self.d].T
+        return out
 
     def is_draggable(self, mv: MultiVector) -> bool:
         """Same rule as kingdon's GraphWidget: a pure, single, finite point."""
@@ -615,15 +634,20 @@ class _Builder:
             c = int(o)
             self.color = tuple(((c >> s) & 255) / 255 for s in (16, 8, 0))
             self.opacity = 1.0 - ((c >> 24) & 255) / 255
+        elif isinstance(o, Particles):
+            pts = self.model.point_array(o.mv)
+            if pts is None:
+                self.add(o.mv)
+            else:
+                self.put([Prim('cloud', pts, sizes=o.sizes)])
         elif isinstance(o, MultiVector):
             if _is_mv_array(o):
                 pts = self.model.point_array(o)
                 if pts is None:
                     for x in o:
                         self.guard(x)
-                else:                         # the same, without N kingdon calls
-                    for p in pts:
-                        self.put([Prim('point', p[None])])
+                else:                         # without N kingdon calls, nor N prims
+                    self.put([Prim('cloud', pts)])
             else:
                 drag = o if top and self.model.is_draggable(o) else None
                 self.put(self.model.element(o, self.element_cursor), drag)
@@ -831,16 +855,28 @@ def _linear(rgb, a=1.0):
                  for c in rgb) + (float(a),)
 
 
+_BALL = []
+
+
+def _unit_ball():
+    """(vertices, triangles) of the ball a point is, radius 1, in Unreal's
+    handedness. Made once: it is the same for every point."""
+    if not _BALL:
+        # _sphere is in right handed math space, points in Unreal's
+        fine = _sphere(np.zeros(3), 1.0, 12, 7)[0]
+        _BALL[:] = fine.pts * [1, 1, -1], fine.tris
+    return _BALL
+
+
 def _solid(p, pts, r):
     """MeshData of a Prim's points in UU; r: its radius."""
     from ue_math.ue_math_core import MeshData, TubeMeshBuilder
     if p.kind == 'mesh':
         return MeshData(pts, p.tris, np.zeros_like(pts))
     if p.kind == 'point':
-        # _sphere is in right handed math space, pts in Unreal's
-        ball = _sphere(np.zeros(3), r, 12, 7)[0]
-        v = ball.pts * [1, 1, -1] + pts[0]
-        return MeshData(v, ball.tris, np.zeros_like(v))
+        ball, tris = _unit_ball()
+        v = ball * r + pts[0]
+        return MeshData(v, tris, np.zeros_like(v))
     return TubeMeshBuilder(radius=r, sides=6, end_cap='none' if p.kind == 'polyline'
                            else 'flat').build([tuple(x) for x in pts])
 
@@ -897,6 +933,7 @@ class _Sections:
         self.actor = self.comp = None
         self.slots = {}                        # look -> section number
         self.have = {}                         # look -> (key, vertex count, triangles)
+        self.instanced = {}                    # look -> [component, instances, shown]
 
     def update(self, groups):
         """groups: {look: (key, build)}, build() -> (vertices, triangles, normals,
@@ -932,6 +969,93 @@ class _Sections:
         if self.have.pop(look, None) is not None:
             self.comp.ClearMeshSection(self.slots[look])
 
+    SPHERE = '/Engine/BasicShapes/Sphere.Sphere'       # radius 50 UU
+    CLOUD_MATERIAL = '/Game/Materials/M_Color_Translucent.M_Color_Translucent'
+    _batch = True              # BatchUpdateInstancesTransforms works (else one call each)
+
+    def clouds(self, groups):
+        """groups: {look: (centres (n, 3), radii (n,))}, UU relative to the actor.
+        Each point is an instance of one sphere, a component per look, so a frame
+        costs a transform per point instead of a mesh of all of them. Instances
+        are never removed: spare ones are scaled to nothing."""
+        if not groups and not any(e[2] for e in self.instanced.values()):
+            return
+        if self.actor is None:
+            self._spawn()
+        from unreal_engine import FRotator, FTransform, FVector
+        turn, nothing, sizes = FRotator(0, 0, 0), FVector(0, 0, 0), {}
+
+        def size(k):
+            if k not in sizes:
+                sizes[k] = FVector(k, k, k)
+            return sizes[k]
+        for look in list(self.instanced) + [x for x in groups if x not in self.instanced]:
+            pts, radii = groups.get(look, (np.zeros((0, 3)), np.zeros(0)))
+            entry = self.instanced.get(look)
+            if entry is None:
+                entry = self.instanced[look] = [self._instanced(look), 0, 0]
+            comp, have, shown = entry
+            if not len(pts) and not shown:
+                continue
+            # rounded: points of different sizes share few FVectors
+            ts = [FTransform(FVector(*c), turn, size(k))
+                  for c, k in zip(pts.tolist(), np.round(radii / 50.0, 3).tolist())]
+            ts += [FTransform(nothing, turn, nothing)] * (min(shown, have) - len(ts))
+            if len(ts) > have:                 # the new ones are added where they go
+                self._add(comp, ts[have:])
+                entry[1] = comp.GetInstanceCount()
+            self._move(comp, ts[:have])
+            entry[2] = len(pts)
+
+    def _add(self, comp, ts):
+        before = comp.GetInstanceCount()
+        try:
+            comp.AddInstances(ts, False)
+        except Exception:
+            pass
+        for t in ts[comp.GetInstanceCount() - before:]:
+            comp.AddInstance(t)
+
+    def _move(self, comp, ts):
+        if not ts:
+            return
+        if _Sections._batch:
+            try:
+                if comp.BatchUpdateInstancesTransforms(0, ts, False, True, True):
+                    return
+            except Exception:
+                pass
+            _Sections._batch = False
+            print(_P + 'BatchUpdateInstancesTransforms failed: one call per instance')
+        last = len(ts) - 1
+        for i, t in enumerate(ts):
+            comp.UpdateInstanceTransform(i, t, False, i == last, True)
+
+    def _instanced(self, look):
+        import unreal_engine as ue
+        from unreal_engine import FLinearColor
+        from unreal_engine.classes import InstancedStaticMeshComponent, Material, StaticMesh
+        from unreal_engine.enums import EComponentMobility
+        from ue_math.plot_components import _KEEP_RELATIVE
+        comp = self.actor.add_actor_component(
+            InstancedStaticMeshComponent, f'Cloud{len(self.instanced)}')
+        # Components start out Static, which can't be attached to a Movable one
+        comp.Mobility = EComponentMobility.Movable
+        comp.K2_AttachToComponent(self.comp, '', _KEEP_RELATIVE, _KEEP_RELATIVE,
+                                  _KEEP_RELATIVE, False)
+        comp.SetCollisionEnabled(0)            # else a body per moving instance
+        comp.CastShadow = False
+        comp.SetStaticMesh(ue.load_object(StaticMesh, self.SPHERE))
+        # Not make_mid: the plot materials aren't built for instanced meshes,
+        # which then draw grey. This one is, and unlit like ganja's points.
+        rgb, opacity, style = look
+        mid = comp.create_material_instance_dynamic(
+            ue.load_object(Material, self.CLOUD_MATERIAL))
+        mid.set_material_vector_parameter('Color', FLinearColor(*rgb, 1.0))
+        mid.set_material_scalar_parameter('Opacity', float(opacity))
+        comp.set_material(0, mid)
+        return comp
+
     def _spawn(self):
         from unreal_engine.classes import Actor, ProceduralMeshComponent
         from unreal_engine.enums import EComponentMobility
@@ -943,6 +1067,22 @@ class _Sections:
         self.comp.CastShadow = False
         self.actor.set_actor_location(f.origin)
         f.root = self.actor
+
+
+class PlayClock:
+    """Seconds of play: the clock= of an animated example drawn with button=True.
+    Its graph moves it on while it plays, so a pause holds it where it is."""
+
+    MAX_STEP = 0.25                   # a hitch isn't a jump
+
+    def __init__(self):
+        self.time = 0.0
+
+    def __call__(self) -> float:
+        return self.time
+
+    def advance(self, dt):
+        self.time += min(dt, self.MAX_STEP)
 
 
 class UnrealGraph:
@@ -965,14 +1105,20 @@ class UnrealGraph:
         self._seen = set()
         self._pool = {'point': [], 'text': []}     # what can be dragged, the labels
         self._mesh_actor, self._sections = None, None
+        self._meshes = {}             # shape -> MeshData, see _draw_meshes
         self._mesh_turn = np.eye(3)
         self._labels_at = None        # origin when they were placed
         self.tilt = np.eye(3)         # of the whole graph, in the world
         self.handle = None            # plot_interact.GAGraphHandle
         self._ticker = None           # ticker handle, or _HOSTED
         self._since = 0.0             # since the last animation frame
+        # button=True: still until the sphere is clicked, see click()
+        self.played, self.playing = False, not self.opts['button']
+        self.button, self._button_at = None, None     # a SphereButton; where it is
         self.factory = self._make_factory()
         self._replace_cell_graph()
+        if self.factory is not None and self.opts['button'] and self.opts['animate']:
+            self.button = self._make_button()
         self.refresh()
         if self.factory is not None and (
                 self.opts['animate'] or self.model.d == 3
@@ -1061,12 +1207,14 @@ class UnrealGraph:
             from ue_math import plot_interact
             plot_interact.detach_ga(self)
         self.stop()
+        self._drop_button()
         if self.factory is not None:
             at, self.factory.root = self.factory.origin, None
             self.factory.origin = at
             self.factory.destroy_all()
         for pool in self._pool.values():
             pool.clear()
+        self._meshes = {}
         self._mesh_actor = self._sections = None
         if UnrealGraph._by_cell.get(self._cell) is self:
             del UnrealGraph._by_cell[self._cell]
@@ -1096,7 +1244,8 @@ class UnrealGraph:
     def _radius(self, p: Prim) -> float:
         line = _LINE_R * self.opts['lineWidth']
         # ganja draws points over lines; here they have to be bigger
-        r = max(_POINT_R * self.opts['pointRadius'], 1.6 * line) if p.kind == 'point' else line
+        r = (max(_POINT_R * self.opts['pointRadius'], 1.6 * line)
+             if p.kind in ('point', 'cloud') else line)
         return r * p.width * self._unit
 
     def _draw(self):
@@ -1118,6 +1267,7 @@ class UnrealGraph:
             self._destroy(slot['actor'])
         del pool[len(texts):]
         self._labels_at = self._origin()
+        self._place_button()
 
     def _origin(self) -> np.ndarray:
         o = self.factory.origin
@@ -1190,23 +1340,41 @@ class UnrealGraph:
 
     def _draw_meshes(self):
         groups = {}                            # look -> [(key, build MeshData)]
+        clouds = {}                            # look -> ([centres], [radii]), UU
         points = iter(self._pool['point'])
         o = _ORIENT[self.opts['orientation']] * self._unit
+        # Meshes by shape (relative to their first point), from the last draw: a
+        # part that only moved, or shares its look with one that changed, is not
+        # built again. Kept while the shape is drawn.
+        cache, self._meshes = self._meshes, {}
         for p in self.prims:
             if p.kind == 'text':
                 continue
             grow = next(points)['grow'] if p.kind == 'point' else 1.0
             raw = p.pts if p.raw is None else p.raw
+            if p.kind == 'cloud':              # instances, see _Sections.clouds
+                c = clouds.setdefault((_linear(p.color)[:3], p.opacity, 'line'), ([], []))
+                keep = np.isfinite(raw).all(axis=1)
+                sizes = np.ones(len(raw)) if p.sizes is None else p.sizes
+                c[0].append(raw[keep] @ o.T)
+                c[1].append(self._radius(p) * sizes[keep])
+                continue
             if p.kind == 'segment' and np.linalg.norm(raw[1] - raw[0]) < 1e-4:
                 continue                       # no direction
             r = 0.0 if p.kind == 'mesh' else self._radius(p) * grow
             style = ('line' if p.kind != 'mesh' else 'ball' if p.closed else
                      'glass' if p.opacity < 1 else 'face')
+            tris = None if p.tris is None else p.tris.tobytes()
             # rounded: what only turns must not look changed
-            key = (p.kind, r, self._unit, np.round(raw, 9).tobytes(),
-                   None if p.tris is None else p.tris.tobytes())
+            key = (p.kind, r, self._unit, np.round(raw, 9).tobytes(), tris)
+            at = raw[0] if np.isfinite(raw[0]).all() else np.zeros(3)
+            rel = raw - at
+            shape = (p.kind, r, self._unit, self.opts['orientation'],
+                     np.round(rel, 9).tobytes(), tris)
+            self._meshes[shape] = cache.get(shape)
             groups.setdefault((_linear(p.color)[:3], p.opacity, style), []).append(
-                (key, lambda p=p, pts=raw @ o.T, r=r: _solid(p, pts, r)))
+                (key, lambda p=p, rel=rel, at=at @ o.T, r=r, shape=shape:
+                 self._shaped(shape, at, lambda: _solid(p, rel @ o.T, r))))
         if self._sections is None:
             self._sections = self._make_sections()
         was = self._mesh_actor
@@ -1215,6 +1383,8 @@ class UnrealGraph:
                 look: ([k for k, _ in parts],
                        lambda parts=parts: _merge([b() for _, b in parts]))
                 for look, parts in groups.items()})
+            self._sections.clouds({look: (np.concatenate(c), np.concatenate(r))
+                                   for look, (c, r) in clouds.items()})
         except Exception as e:
             self.errors.append(f'mesh: {e}')
             if repr(e) not in self._seen:      # once, not once per frame
@@ -1223,6 +1393,14 @@ class UnrealGraph:
         if self._mesh_actor is not was:
             self._mesh_turn = np.eye(3)
         self._turn_mesh()
+
+    def _shaped(self, shape, at, build):
+        """MeshData of *shape*, built once while it is drawn, moved by *at* (UU)."""
+        from ue_math.ue_math_core import MeshData
+        m = self._meshes.get(shape)
+        if m is None:
+            m = self._meshes[shape] = build()
+        return MeshData(m.vertices + at, m.indices, m.normals, m.uvs)
 
     def _make_sections(self):
         return _Sections(self.factory)
@@ -1257,7 +1435,10 @@ class UnrealGraph:
             return False
         try:
             self._since += dt
-            due = self.opts['animate'] and self._since >= 0.99 / self.opts['fps']
+            playing = self.opts['animate'] and self.playing
+            if playing and self.opts['clock'] is not None:
+                self.opts['clock'].advance(dt)
+            due = playing and self._since >= 0.99 / self.opts['fps']
             if due:
                 self._since = 0.0
             moved = np.abs(self._origin() - self._labels_at).max() > 0.01
@@ -1272,6 +1453,74 @@ class UnrealGraph:
             print(_P + 'stopped:\n' + traceback.format_exc())
             self.stop()
             return False
+
+    # the sphere (button=True)
+
+    BUTTON_R = 0.12                   # its radius, in units of the graph
+    BUTTON_AT = (-0.85, -0.85)        # lower left, x and y in units of clip
+
+    def click(self):
+        """What a click on the sphere does, as with manim's: the first starts the
+        animation, one while it plays pauses it, the next resumes it. Resuming
+        also calls click() of the subjects that have one (cga3d_reflections:
+        the next reflection)."""
+        if self.playing:
+            self.playing = False
+        elif not self.played:
+            self.played = self.playing = True
+        else:
+            self.playing = True
+            passed = [s.click for s in self.subjects
+                      if callable(getattr(s, 'click', None))]
+            for f in passed:
+                f()
+            if passed:
+                self.refresh()
+        self._color_button()
+
+    @property
+    def state(self) -> str:
+        """ready (not played yet), playing or paused, as manim's player has"""
+        return 'playing' if self.playing else 'paused' if self.played else 'ready'
+
+    def _make_button(self):
+        """A play sphere, as a manim scene has: same clicks, same colours."""
+        import unreal_engine as ue
+        from unreal_engine.classes import StaticMesh, StaticMeshActor
+        from unreal_engine.enums import EComponentMobility
+        from system_tools.sphere_buttons import SphereButton
+        from ue_math.plot_components import make_mid
+        actor = self.factory.world.actor_spawn(StaticMeshActor)
+        smc = actor.StaticMeshComponent
+        smc.Mobility = EComponentMobility.Movable        # before SetStaticMesh
+        smc.SetStaticMesh(ue.load_object(StaticMesh, _Sections.SPHERE))
+        s = self.BUTTON_R * self._unit / 50.0            # the sphere is 50 UU
+        actor.set_actor_scale(self._FVector(s, s, s))    # before SphereButton reads it
+        mid = make_mid(smc, 0, (0.0, 0.0, 0.0))
+        self.button = SphereButton(actor, 'ga_graph', self.click, mid)
+        self._color_button()
+        return self.button
+
+    def _color_button(self):
+        if self.button is not None:
+            self.button.show_state(self.state)
+
+    def _place_button(self):
+        """Keep the sphere at the graph's lower left, outside the ball a drag
+        turns it in. Only moved when the graph was."""
+        if self.button is None:
+            return
+        c = self.opts['clip']
+        at = self._origin() + self._uu(np.array([*self.BUTTON_AT, 0.0]) * c)
+        key = np.round(at, 3).tobytes()
+        if key != self._button_at:
+            self._button_at = key
+            self.button.uobject.set_actor_location(self._FVector(*map(float, at)))
+
+    def _drop_button(self):
+        button, self.button = self.button, None
+        if button is not None:
+            button.destroy()
 
     def point_at(self, slot) -> np.ndarray:
         """World position of a point."""
@@ -1359,18 +1608,35 @@ def world_tick(uobject, dt) -> None:
         return
     try:
         pc = uobject.get_player_controller()
+        on_button = _tick_buttons(pc, dt)
         ray = _mouse_ray(pc)
         if ray is not None:
-            MOUSE.update(_live, *ray, down=_mouse_down(pc))
+            MOUSE.update(_live, *ray, down=_mouse_down(pc), busy=on_button)
     except Exception:
         if not MOUSE.failed:                   # once, not once per frame
             MOUSE.failed = True
             print(_P + 'mouse:\n' + traceback.format_exc())
 
 
+def _tick_buttons(pc, dt) -> bool:
+    """Click and shrink the spheres of the live graphs. True while the cursor
+    is on any clickable sphere (a manim scene's or a file icon's too): a press
+    there is that sphere's click."""
+    from system_tools import sphere_buttons
+    if pc is not None:
+        for g in _live:
+            if g.button is not None:
+                g.button.tick(dt, pc)
+    return sphere_buttons.hovered() is not None
+
+
 def world_end(uobject) -> None:
     global _host_actor
     _host_actor = None
+    from system_tools import sphere_buttons
+    for g in _live:
+        if g.button is not None:               # its actor goes with the world
+            sphere_buttons.unregister(g.button)
     _live.clear()
     MOUSE.release()
 
@@ -1384,8 +1650,8 @@ def _mouse_ray(pc):
     """(origin, direction, view direction) as arrays, or None."""
     if pc is None:
         return None
-    from system_tools.icon_picker import _viewport_size
-    w, h = _viewport_size(pc)
+    from system_tools.sphere_buttons import viewport_size
+    w, h = viewport_size(pc)
     ok, origin, forward = pc.DeprojectScreenPositionToWorld(w / 2, h / 2)
     if not ok:
         return None
@@ -1424,8 +1690,10 @@ class Mouse:
         self.turning = None                    # graph
         self.was_down = False
 
-    def update(self, graphs, origin, direction, forward, down):
-        pressed, self.was_down = down and not self.was_down, down
+    def update(self, graphs, origin, direction, forward, down, busy=False):
+        """busy: the cursor is on a sphere (sphere_buttons.hovered()): a press
+        there is its click, so it starts no drag or turn."""
+        pressed, self.was_down = down and not self.was_down and not busy, down
         if self.held is not None:
             g, slot = self.held
             if not down or g not in graphs or not any(slot is x for x in g._pool['point']):
@@ -1986,8 +2254,13 @@ def cga3d_spherical_robot(clock=time.monotonic):
 # 3D CGA: reflections (animated)
 #
 # A cloud of points pulled towards its image under a versor. The original picks
-# the versor with buttons: here it changes every *period* seconds, or pass
-# reflection= one of REFLECTIONS to keep one.
+# the versor with buttons: here scene.click() goes to the next one, which the
+# graph's sphere does each time it resumes the paused graph (see show). Or pass
+# reflection= one of REFLECTIONS to keep one, or period= seconds to go through
+# them by themselves. ganja draws many thousands of
+# fading particles as dots of some 8 pixels; here fewer, bigger see-through spheres
+# (opacity 0.25), instances of one (a transform each per frame, see
+# _Sections.clouds).
 
 REFLECTIONS = ('identity', 'sphere', 'plane', 'circle', 'line', 'pair', 'point')
 
@@ -2028,29 +2301,44 @@ def versor_cloud(versor, n=600, ranges=(2.0, 2.0, 2.0), seed=1):
     return pts, img
 
 
-def cga3d_reflections(clock=time.monotonic, reflection=None, period=4.0, n=600):
+def cga3d_reflections(clock=time.monotonic, reflection=None, period=None, n=625):
     alg, versors = _reflection_versors()
     ni = alg.vector(e4=1, e5=1)
     no = alg.vector(e4=-0.5, e5=0.5)
     clouds = {}
     phase = np.array([((math.sin(i + 1) * 10000) % 1) for i in range(n)])
+    pick = [1]               # into REFLECTIONS: the sphere first, the identity moves nothing
+
+    def click():
+        pick[0] = (pick[0] + 1) % len(REFLECTIONS)
 
     def scene():
         t = clock()
-        name = reflection or REFLECTIONS[int(t / period) % len(REFLECTIONS)]
+        if reflection:
+            name = reflection
+        elif period:
+            name = REFLECTIONS[int(t / period) % len(REFLECTIONS)]
+        else:
+            name = REFLECTIONS[pick[0]]
         if name not in clouds:
             clouds[name] = versor_cloud(versors[name], n)
         pts, img = clouds[name]
-        # ganja: each particle goes from its place half way to its image, and back
-        blend = ((t + phase) % 1.0 * 0.5)[:, None]
+        # ganja: each particle goes from its place half way to its image, then
+        # starts again. It fades in and out, which hides the jump back (and is
+        # all the identity shows): here it grows and shrinks.
+        age = (t + phase) % 1.0
+        blend = (age * 0.5)[:, None]
         p = pts * (1 - blend) + img * blend
-        p = p[np.isfinite(p).all(1)]
+        keep = np.isfinite(p).all(1)
+        p = p[keep]
         q = (p * p).sum(1) * 0.5
         cloud = alg.vector(np.vstack([p.T, q - 0.5, q + 0.5]))
+        size = np.sqrt(np.sin(np.pi * age[keep]))           # full size most of its life
         return [0xFF0000, f'reflection in a {name}' if name != 'identity'
-                else 'identity', 0x00CC0000, cloud]
+                else 'identity', 0xC0CC0000, Particles(cloud, size)]
+    scene.click = click
     return alg, [scene], dict(conformal=True, gl=True, animate=True, alpha=1,
-                              pointRadius=0.35)
+                              pointRadius=3.0)
 
 EXAMPLES = {f.__name__: f for f in (
     pga2d_triangle, cga3d_points_spheres_planes, cga3d_project_reject,
@@ -2059,8 +2347,16 @@ EXAMPLES = {f.__name__: f for f in (
     cga3d_reflections)}
 
 
-def show(name, **options):
-    alg, subjects, opts = EXAMPLES[name]()
+def show(name, button=True, **options):
+    """Draw example *name*. An animated one is still until the sphere at its lower
+    left is clicked (UnrealGraph.click); button=False plays it at once."""
+    fn = EXAMPLES[name]
+    if button and 'clock' in inspect.signature(fn).parameters:
+        clock = PlayClock()
+        alg, subjects, opts = fn(clock=clock)
+        opts = {**opts, 'button': True, 'clock': clock}
+    else:
+        alg, subjects, opts = fn()
     return graph(alg, *subjects, **{**opts, **options})
 
 

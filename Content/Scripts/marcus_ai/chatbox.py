@@ -7,6 +7,8 @@ chatbox.py - a panel with the conversation and a line to type into
     marcus.box = box                Marcus's words go there, not beside him
     box.tick(dt)                    each frame
     box.button                      the popout button (marcus_ai/popout.py)
+    box.mic_button                  the microphone button (marcus.listen())
+    box.hearing(state)              colours it: None, 'listening', 'transcribing'
     box.destroy()
 
 The panel grows upwards when it has to, so that what Marcus asks to be allowed
@@ -32,7 +34,10 @@ WIDTH = COLS * CHAR + 2 * MARGIN
 PANEL_COLOR, FIELD_COLOR = (0.70, 0.72, 0.75), (1.0, 1.0, 1.0)
 GRIP_COLOR, GRIP = (0.42, 0.44, 0.48), (70.0, 5.0)   # what resizes it: color, size
 BUTTON, BUTTON_COLOR, BUTTON_TEXT = FIELD, (0.60, 0.72, 0.92), 'Pop'  # pops the chat out
-FIELD_WIDTH = WIDTH - 1.5 * MARGIN - BUTTON         # the line to type into, beside it
+MIC_TEXT = 'Mic'                                    # the microphone button, left of it
+MIC_COLORS = {None: (0.62, 0.80, 0.66), 'listening': (0.92, 0.42, 0.38),
+              'transcribing': (0.95, 0.78, 0.42)}
+FIELD_WIDTH = WIDTH - 2 * MARGIN - 2 * BUTTON       # the line to type into, beside them
 TYPED_COLS = int((FIELD_WIDTH - MARGIN) / CHAR)     # characters that fit on that line
 
 
@@ -86,6 +91,12 @@ def wrap(text):
     return out
 
 
+def button_centers():
+    """(Pop, Mic): UU right of the middle of the box to the middle of each."""
+    pop = WIDTH / 2 - MARGIN / 2 - BUTTON / 2
+    return pop, pop - BUTTON - MARGIN / 2
+
+
 class ChatBox:
 
     def __init__(self, location, yaw=0.0, scale=1.0, shell=None, rows=ROWS):
@@ -103,13 +114,21 @@ class ChatBox:
         self.field = self._slab(FIELD_COLOR)
         self.grip = self._slab(GRIP_COLOR)
         self.button = self._slab(BUTTON_COLOR)
+        self.mic_button = self._slab(MIC_COLORS[None])
+        self.mic = None
         kw = dict(generate_overlap_events=False, enable_collision=False)
         self.words = spawn_text3d('', self._at(0, 0, 0), rot, size, **kw)
         self.label = spawn_text3d(BUTTON_TEXT, self._at(0, 0, 0), rot, size, **kw)
+        self.mic_label = spawn_text3d(MIC_TEXT, self._at(0, 0, 0), rot, size, **kw)
         self.hint = spawn_text3d(HINT, self._at(0, 0, 0), rot, size, **kw)
         self.prompt = spawn_focused_shell_executor(
             '', location=self._at(0, 0, 0), rotation=rot, scale=size, shell=shell,
             focus=False, name='MarcusChatBox')
+        # Black text whatever display_settings.dark_mode: it sits on light slabs
+        import display_settings
+        for t in (self.words, self.label, self.mic_label, self.hint,
+                  getattr(self.prompt, 'text3d_actor', None)):
+            display_settings.paint_text(t, dark=False)
         self.update()
         self._arrange()
 
@@ -125,12 +144,16 @@ class ChatBox:
 
     def _slab(self, color):
         from ue_spawn import spawn_primitive
-        from unreal_engine_tools import apply_material
         slab = spawn_primitive('cube')
+        self._paint(slab, color)
+        return slab
+
+    @staticmethod
+    def _paint(slab, color):
+        from unreal_engine_tools import apply_material
         r, g, b = color
         apply_material(actor=slab, material_path='/Game/Materials/M_ColorUnlit.M_ColorUnlit',
                        params={'Color': (r, g, b, 1)})
-        return slab
 
     def _put(self, slab, right, up, forward, width, height):
         from unreal_engine import FRotator, FTransform, FVector
@@ -144,12 +167,14 @@ class ChatBox:
         self._put(self.panel, 0.0, self._height / 2, 0.0, WIDTH, self._height)
         self._put(self.field, (FIELD_WIDTH - WIDTH) / 2 + MARGIN / 2, MARGIN + FIELD / 2, -1.0,
                   FIELD_WIDTH, FIELD)
-        self._put(self.button, WIDTH / 2 - MARGIN / 2 - BUTTON / 2, MARGIN + FIELD / 2, -1.0,
-                  BUTTON, BUTTON)
+        pop, mic = button_centers()
+        self._put(self.button, pop, MARGIN + FIELD / 2, -1.0, BUTTON, BUTTON)
+        self._put(self.mic_button, mic, MARGIN + FIELD / 2, -1.0, BUTTON, BUTTON)
         self._put(self.grip, 0.0, -GRIP[1] / 2, -1.0, *GRIP)
         self.label.set_actor_location(self._at(
-            WIDTH / 2 - MARGIN / 2 - BUTTON / 2 - len(BUTTON_TEXT) * CHAR / 2,
-            MARGIN + FIELD - 4.0, -2.5))
+            pop - len(BUTTON_TEXT) * CHAR / 2, MARGIN + FIELD - 4.0, -2.5))
+        self.mic_label.set_actor_location(self._at(
+            mic - len(MIC_TEXT) * CHAR / 2, MARGIN + FIELD - 4.0, -2.5))
         self.words.set_actor_location(self._at(
             MARGIN - WIDTH / 2, 2 * MARGIN + FIELD + self._lines * LINE, -1.5))
         line = self._at(MARGIN - WIDTH / 2, MARGIN + FIELD - 4.0, -2.5)
@@ -234,6 +259,14 @@ class ChatBox:
                 if typing:
                     self.prompt.get_py_proxy()._reshow_caret()
 
+    def hearing(self, state):
+        """The microphone button shows what marcus.hearing is."""
+        self.mic = state
+        try:
+            self._paint(self.mic_button, MIC_COLORS.get(state, MIC_COLORS['listening']))
+        except Exception:
+            pass
+
     def clicked(self, player, down):
         """Was the panel just clicked? *player*: the player controller."""
         pressed, self._mouse = down and not self._mouse, down
@@ -245,7 +278,7 @@ class ChatBox:
 
     def destroy(self):
         for a in (self.child, self.prompt, self.hint, self.words, self.label, self.button,
-                  self.field, self.grip, self.panel):
+                  self.mic_label, self.mic_button, self.field, self.grip, self.panel):
             try:
                 a.actor_destroy()
             except Exception:

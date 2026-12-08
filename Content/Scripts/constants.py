@@ -76,7 +76,22 @@ class Constants:
                                     "𝖕", "𝖖", "𝖗"]
 
 
+COMBINATOR_TABLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "combinator_table.zarr")
 
+
+def combinator_table():
+    """The combinator table (assets/combinator_table.zarr) as an nd_table Table.
+
+    Cells are where they are in the spreadsheet it came from, all text: row 1
+    is the header, rows 2-27 the combinators (I, K, κ, W, C, B, ... Ê, Y, U,
+    Z) and A29-A39 the notes, so table['C5'] is 'W'.
+    Saving it saves to Saved/Tables/combinator_table.zarr; the file here is
+    left as it is.
+    """
+    from ue_math.nd_table.ndtable import Table
+    table = Table.load(COMBINATOR_TABLE)
+    table.file = "combinator_table"
+    return table
 
 
 class WorldSize():

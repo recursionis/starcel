@@ -126,9 +126,19 @@ def _arr(v):
     return np.array([v.x, v.y, v.z], float)
 
 
+# Name of every highlight actor _spawn_mesh made, by id of its wrapper.
+# A wrapper can outlive its actor (e.g. across PIE sessions, since Python
+# lives on) and then point at whatever UObject reuses that memory, such
+# as a level's own cubes; is_valid() still says yes, so check the name too.
+_spawned_names = {}
+
+
 def _is_valid(actor):
     try:
-        return actor is not None and actor.is_valid()
+        if actor is None or not actor.is_valid():
+            return False
+        name = _spawned_names.get(id(actor))
+        return name is None or actor.get_name() == name
     except Exception:
         return False
 
@@ -139,6 +149,23 @@ def active():
     if _active is not None and _active.renderer._last_table is None:
         _active.deactivate()
     return _active
+
+
+def forget(renderer=None):
+    """Drop the keyboard-owning selection (of *renderer*, or any) without
+    touching its actors: call at end play, when they are going away."""
+    global _active, _last_click
+    if _active is not None and (renderer is None or _active.renderer is renderer):
+        sheet, _active = _active, None
+        sheet.shown = sheet.dragging = False
+        try:
+            from actors.pyactor_global_click import PyActorGlobalClick
+            if PyActorGlobalClick.get_keyboard_owner() is sheet:
+                PyActorGlobalClick.set_keyboard_owner(None)
+        except Exception:
+            pass
+    if renderer is None or _last_click[0] is renderer:
+        _last_click = (None, None, 0.0)
 
 
 # ---- Where cells are ----
@@ -432,6 +459,7 @@ def _spawn_mesh(r, mesh_asset, colour, opacity):
         mid.set_material_scalar_parameter('Opacity', opacity)
         mesh.set_material(0, mid)
         actor.SetActorHiddenInGame(True)
+        _spawned_names[id(actor)] = actor.get_name()
         return actor
     except Exception as e:
         ue.log_warning(f"Cell selection: highlight not spawned: {e!r}")

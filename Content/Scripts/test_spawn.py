@@ -33,7 +33,7 @@ Default Y spans (full-suite layout — see ``_TEST_Y_SPAN``):
   math_examples  7500  (all ue_math_examples.py tests, 10-column grid in X/Y)
   swaptube       5400  (swaptube ports, ue_math_examples.py)
   manim          3000  (manim scenes, click the spheres; manim_render/examples.py)
-  ga_graph       3600  (ganja.js examples in ga_graph.py)
+  ga_graph       6200  (the 10 ganja.js examples in ga_graph.py, stride 600)
   latex          2000  (formulas as solid 3D characters, click to edit)
   entity         1600  (Ursina-style Entity: shapes, colours, model file, text)
   change_background 200 (every background mode, then the one before)
@@ -394,11 +394,12 @@ _TEST_Y_SPAN = {
     'test_math_examples':  7500,   # 10 × 600 grid + a wide row (see _MATH_WIDE_Y)
     'test_swaptube':       5400,   # 9 plots × 600 stride, each 400 wide
     'test_manim':          3000,   # 4 columns × 700 stride, each 570 wide + its sphere
-    'test_latex':          2000,   # 2 columns x 1000
+    'test_latex':          3000,   # 3 columns x 1000 (5 rows each)
     'test_entity':         1600,   # 6 entities, 2 m apart from +1 m, duck at +10 m
     'test_change_background': 200, # nothing spawned, the sky changes
     'test_camera_settings': 2600,  # the camera settings table, columns along +Y
-    'test_ga_graph':       3600,   # 5 graphs, 600 stride, first one centered at +300
+    'test_ga_graph':       6200,   # 10 graphs, 600 stride from +300, each +-200 (+-400 at scale=2) -> +5900
+    'test_note_graph':     3000,   # vault graph centred at +1500, 95% of notes within 1200
     'test_file_explorer':  3500,   # 21 rows × 120 cell_spacing = 2520 actual
     'test_3d_table_resize': 2000,  # 3x3x3 cells (~300) + axis labels can extend past 1000
     'test_3d_table_5x5x5': 2600,   # 5 × 400 UU cells (~2000) + axis labels
@@ -1751,12 +1752,22 @@ def test_math_examples(base_y=0):
 # labelled points with the mouse. Offline checks are in test_ga_graph.py.
 
 def test_ga_graph(base_y=0):
-    """Draw every ga_graph example, one per 600 UU along Y."""
+    """Draw every ga_graph example, one per 600 UU along Y. The animated ones
+    are still until the sphere at their lower left is clicked (green ready,
+    yellow playing, blue paused); a click while one plays pauses it, the next
+    resumes it. Reflections resumes with the next reflection."""
     try:
         import ue_math.ga_graph as ex
     except Exception as e:
         _log_exception('ga_graph/import', e)
         return _result('ga_graph', None, extra=f'import failed: {e!r}')
+
+    # Graphs are centred 600 apart from +300 and reach about 200 either side.
+    needed = 300 + (len(ex.EXAMPLES) - 1) * 600 + 200
+    if needed > _TEST_Y_SPAN['test_ga_graph']:
+        _log(f'WARNING: {len(ex.EXAMPLES)} ga_graph examples reach +{needed}, past '
+             f"_TEST_Y_SPAN['test_ga_graph'] = {_TEST_Y_SPAN['test_ga_graph']}; "
+             'raise it or they overlap the next test')
 
     results = {}
     for i, name in enumerate(ex.EXAMPLES):
@@ -1773,6 +1784,36 @@ def test_ga_graph(base_y=0):
             extra='; '.join(problems) or f'{len(g.factory._spawned)} actors',
             elapsed=time.monotonic() - t0))
     return results
+
+
+# The Recursion Obsidian vault as a 3D node graph, like Obsidian's graph view.
+# Offline checks are in system_tools/test_note_graph.py.
+
+def test_note_graph(base_y=0):
+    """A sphere per note (#ED7E48, bigger the more links), a grey cylinder
+    per link, the note's name under its sphere. Skipped if the vault isn't on
+    this machine."""
+    from system_tools import note_graph as ng
+    if not os.path.isdir(ng.VAULT):
+        return _skip('note_graph', f'no vault at {ng.VAULT}')
+    t0 = time.monotonic()
+    g, problems = None, []
+    try:
+        size = 1200
+        g = ng.spawn_note_graph(location=FVector(0, base_y + 1500, size + 200),
+                                size=size)
+        if g is None:
+            problems.append('vault has no notes')
+        else:
+            problems += g.errors
+    except Exception as e:
+        _log_exception('note_graph', e)
+        problems.append(repr(e))
+    extra = '; '.join(problems[:5]) or (
+        f'{len(g.vault)} notes, {len(g.vault.edges)} links, '
+        f'{len(g.label_actors)} labels')
+    return _result('note_graph', None if problems else g, extra=extra,
+                   inputs={'vault': ng.VAULT}, elapsed=time.monotonic() - t0)
 
 
 # Examples ported from swaptube (fractals, double pendulum, surfaces). Their
@@ -1857,7 +1898,7 @@ def test_manim(base_y=0):
 # LaTeX as solid 3D characters.
 
 def test_latex(base_y=0):
-    """Formulas as solid 3D characters (spawn_latex), 2 columns.
+    """Formulas as solid 3D characters (spawn_latex), 5 per column.
 
     Click one to edit its source, Ctrl+Enter or Escape when done. Offline checks
     are in ue_math/latex/test_latex.py.
@@ -1901,6 +1942,8 @@ LATEX_EXAMPLES = [
              '\n' r'Then $f$ is constant. \LaTeX'),
     ('braces', r'\boxed{\underbrace{1+\tfrac12+\tfrac14+\cdots}_{=2} < '
                r'\overbrace{e}^{\approx 2.718}}'),
+    ('rotation', r'\begin{aligned} x &\longrightarrow x\cos(\theta) - y\sin(\theta) \\ '
+                 r'y &\longrightarrow x\sin(\theta) + y\cos(\theta) \end{aligned}'),
 ]
 
 
@@ -2098,6 +2141,7 @@ def test_spawn_all(uobject=None, input_manager=None, tests=None):
         ('test_swaptube',       test_swaptube),
         ('test_manim',          test_manim),
         ('test_ga_graph',       test_ga_graph),
+        ('test_note_graph',     test_note_graph),
         ('test_zoom_plot',      test_zoom_plot),
         ('test_latex',          test_latex),
         ('test_entity',         test_entity),

@@ -414,7 +414,7 @@ class Main:
     # Desktop-icon balls, spawned above the water with physics on.
     ICON_BALLS_DROP_HEIGHT = 1600.0   # UU above the water surface
     ICON_BALLS_ORIGIN = FVector(0.0, 0.0, WATER_SURFACE_Z + ICON_BALLS_DROP_HEIGHT)
-    ICON_BALLS_MAX = 50        # cap on how many desktop icons to spawn
+    ICON_BALLS_MAX = 200       # cap on how many desktop icons to spawn
     ICON_BALLS_RANGE = 400.0   # UU; random offset from origin on every axis
     # BP_Icon's 100 UU sphere displaces ~524 kg of water, so anything
     # lighter floats. Lower = rides higher; above ~524 it sinks.
@@ -483,7 +483,7 @@ class Main:
             except Exception:
                 continue
     ICON_BALLS_MIN_GAP = 110.0 # UU; min distance between ball centers at spawn (sphere is 100 across)
-    ICON_BALLS_INTERVAL = 0.5  # seconds between spawns, so they don't pile up and explode
+    ICON_BALLS_INTERVAL = 0.125  # seconds between spawns (4x faster than 0.5), so they don't pile up and explode
     ICON_BALLS_SPEED = 150.0   # UU/s; max initial sideways speed
 
     # Runtime lighting: sun + physical sky + real-time sky light + fog.

@@ -10,6 +10,10 @@ and hidden while a frame has no use for them. Only those that changed since
 the last frame are touched.
 
 What has no simple actor (surfaces, odd fills) is a mesh from the chunk's .glb.
+A PowerRings is one mesh (rings_000.glb, loaded once) that the material
+M_ManimRings bends: each frame only its parameters change. A FrozenMesh is
+one mesh too (frozen_000.glb, loaded once): each frame only its actor's
+transform, opacity and glow change.
 """
 
 from __future__ import annotations
@@ -21,12 +25,13 @@ from typing import Dict
 import numpy as np
 
 from ue_math import plot_components as pc
-from ue_math.manim_render.actors import KINDS
+from ue_math.manim_render.actors import KINDS, RING_PARAMS
 
 MESHES = {k: f'/Engine/BasicShapes/{k.title()}.{k.title()}'
           for k in ('cylinder', 'sphere', 'cone', 'cube')}
 SPLINE_PATH, _, SPLINE_SCALE = pc.SPLINE_MESHES['cylinder']
 EMISSIVE = 0.6              # so that lines also show on their unlit side
+RINGS_MATERIAL = '/Game/Materials/M_ManimRings.M_ManimRings'
 KEEP_CHUNKS = 4
 _KEEP_RELATIVE, _AXIS_Z, _CENTER = 0, 2, 1
 TEXT_TRIES = 120            # ticks to wait for a letter's mesh to be built
@@ -200,6 +205,100 @@ class Letter:
         self.actor.SetActorHiddenInGame(not on)
 
 
+class Rings:
+    """All the rings of a PowerRings: one StaticMeshActor whose mesh never
+    changes; M_ManimRings bends it, told how by RING_PARAMS."""
+
+    warned = False
+
+    def __init__(self, stage, root, kind):
+        self.stage = stage
+        self.actor = stage.spawn_mesh_actor(root)
+        self.comp = self.actor.StaticMeshComponent
+        self.mesh = self.mid = self.where = None
+        self.params: Dict[str, float] = {}
+        try:        # translucent, and behind the rest: drawn first
+            self.comp.SetTranslucentSortPriority(-1)
+        except Exception:
+            pass
+
+    def set(self, row):
+        r = [float(x) for x in row]
+        p = dict(zip(RING_PARAMS, r[9:]))
+        mesh = self.stage.ring_mesh(int(r[-1]))
+        if mesh is not self.mesh:
+            self.comp.SetStaticMesh(mesh)
+            # bent, the rings reach out to Limit, past the flat mesh's bounds
+            self.comp.SetBoundsScale(min(8.0, max(1.0, p['Limit'] / p['Radius'])))
+            self.mid, self.params, self.mesh = self._material(), {}, mesh
+        if r[:9] != self.where:
+            self.comp.set_relative_transform(transform(row))
+            self.where = r[:9]
+        for name, value in zip(RING_PARAMS, r[9:]):
+            if self.params.get(name) != value:
+                self.mid.set_material_scalar_parameter(name, value)
+                self.params[name] = value
+
+    def _material(self):
+        import unreal_engine as ue
+        from unreal_engine.classes import Material
+        try:
+            mat = ue.load_object(Material, RINGS_MATERIAL)
+        except Exception:
+            mat = None
+        if mat is None:             # plain circles, but something to see
+            if not Rings.warned:
+                ue.log_warning(f'manim_render: {RINGS_MATERIAL} is missing, so rings '
+                               'are not bent; run ue_math.manim_render.'
+                               'build_rings_material.build() in the editor')
+                Rings.warned = True
+            mid = pc.make_mid(self.comp, 0, (1.0, 1.0, 1.0, 0.5))
+            mid.set_material_scalar_parameter('Emissive', EMISSIVE)
+            return mid
+        mid = self.comp.create_material_instance_dynamic(mat)
+        self.comp.set_material(0, mid)
+        return mid
+
+    def visible(self, on):
+        self.comp.SetVisibility(on)
+
+
+class Frozen:
+    """A FrozenMesh: one StaticMeshActor whose mesh never changes, only its
+    transform, opacity and glow (M_PlotColor's Emissive)."""
+
+    def __init__(self, stage, root, kind):
+        self.stage = stage
+        self.actor = stage.spawn_mesh_actor(root)
+        self.comp = self.actor.StaticMeshComponent
+        self.mesh = self.mid = self.where = self.look = None
+        self.clear = None
+
+    def set(self, row):
+        r = [float(x) for x in row]
+        mesh = self.stage.frozen_mesh(int(r[11]))
+        if mesh is not self.mesh:
+            self.comp.SetStaticMesh(mesh)
+            self.mesh, self.mid, self.look = mesh, None, None
+        if r[:9] != self.where:
+            self.comp.set_relative_transform(transform(row))
+            self.where = r[:9]
+        look = (r[9], r[10])
+        if look != self.look:
+            opacity, glow = look
+            clear = opacity < 1.0
+            if self.mid is None or clear != self.clear:
+                self.mid = pc.make_mid(self.comp, 0, (1.0, 1.0, 1.0, opacity))
+                self.clear = clear
+            elif clear:
+                self.mid.set_material_scalar_parameter('Opacity', opacity)
+            self.mid.set_material_scalar_parameter('Emissive', glow)
+            self.look = look
+
+    def visible(self, on):
+        self.comp.SetVisibility(on)
+
+
 def transform(row):
     from unreal_engine import FRotator, FTransform, FVector
     r = [float(x) for x in row[:9]]
@@ -208,7 +307,7 @@ def transform(row):
     return FTransform(FVector(*r[0:3]), rot, FVector(*r[6:9]))
 
 
-CLASSES = {'spline': Curve, 'text': Letter}
+CLASSES = {'spline': Curve, 'text': Letter, 'rings': Rings, 'frozen': Frozen}
 
 
 class Pool:
@@ -249,6 +348,8 @@ class Stage:
         self.mesh_actors: Dict[str, object] = {}
         self.current: Dict[str, object] = {}
         self.meshes: Dict[tuple, object] = {}
+        self.directory = None                   # of the scene being shown
+        self.ring_meshes: Dict[str, tuple] = {}  # path -> (asset, mesh): rings, frozen
         self.slowest = {'load': 0.0, 'frame': 0.0}      # ms
 
     def root(self, side):
@@ -289,10 +390,42 @@ class Stage:
             if asset is None:
                 raise RuntimeError(f'glTFRuntime could not load {path}')
             asset.add_to_root()         # nothing in the level refers to it
+        # FrozenMeshes this chunk shows: now, while it is loaded ahead, not
+        # all at once in the frame they appear
+        for name in arrays:
+            if name.endswith('_frozen_rows') and len(arrays[name]):
+                for number in np.unique(arrays[name][:, 11]).astype(int):
+                    self.frozen_mesh(int(number), directory)
         self.chunks[i] = (arrays, asset)
         self.slowest['load'] = max(self.slowest['load'], 1000 * (time.perf_counter() - t0))
         while len(self.chunks) > KEEP_CHUNKS:
             self._drop(max(self.chunks, key=lambda k: abs(k - i)))
+
+    def ring_mesh(self, number):
+        """The mesh of rings_<number>.glb of the scene being shown."""
+        return self._kept_mesh(f'rings_{number:03d}.glb')
+
+    def frozen_mesh(self, number, directory=None):
+        """The mesh of frozen_<number>.glb of the scene being shown."""
+        return self._kept_mesh(f'frozen_{number:03d}.glb', directory)
+
+    def _kept_mesh(self, name, directory=None):
+        """A mesh written once for the whole scene, loaded once."""
+        path = os.path.join(directory or self.directory, name)
+        if path not in self.ring_meshes:
+            import unreal_engine as ue
+            from unreal_engine.classes import glTFRuntimeFunctionLibrary
+            asset = ue.new_object(glTFRuntimeFunctionLibrary).call_function(
+                'glTFLoadAssetFromFilename', path, False)
+            if asset is None:
+                raise RuntimeError(f'glTFRuntime could not load {path}')
+            asset.add_to_root()
+            mesh = asset.LoadStaticMesh(0)
+            if mesh is None:
+                raise RuntimeError(f'{path} has no mesh')
+            mesh.add_to_root()          # for as long as the stage is there
+            self.ring_meshes[path] = (asset, mesh)
+        return self.ring_meshes[path][1]
 
     def _drop(self, i):
         _, asset = self.chunks.pop(i)
@@ -308,6 +441,7 @@ class Stage:
 
     def show(self, i, chunk, directory, k, camera):
         self.load(i, chunk, directory)
+        self.directory = directory
         t0 = time.perf_counter()
         if camera is not None or 'world' in self.roots:
             self.place(self.root('world'), camera)
@@ -369,6 +503,13 @@ class Stage:
     def destroy(self):
         for i in list(self.chunks):
             self._drop(i)
+        for objects in self.ring_meshes.values():
+            for o in objects:
+                try:
+                    o.remove_from_root()
+                except Exception:
+                    pass
+        self.ring_meshes.clear()
         for actor in reversed(self.spawned):    # roots last
             try:
                 actor.actor_destroy()

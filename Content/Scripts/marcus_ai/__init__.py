@@ -14,6 +14,7 @@ In a Text3D executor `marcus` is already there. Or click him and type.
     game.py         the tools that touch Unreal, and spawn_marcus()
     animations.py   what each clip means
     voice.py        TikTok voice and lip movements
+    ears.py         the microphone and Google Cloud Speech-to-Text: marcus.listen()
     config.py       keys and settings: Saved/Marcus/config.json
     persona.txt     who he is
     tests.py        python -m marcus_ai.tests, in Content/Scripts

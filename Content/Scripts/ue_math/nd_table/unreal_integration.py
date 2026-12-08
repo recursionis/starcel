@@ -63,9 +63,9 @@ class UnrealTableRenderer:
     MAX_EMPTY = 2000        # tables with more empty cells show none
 
     # All gridlines of a table are instances of one InstancedStaticMeshComponent
-    # (one actor, one draw call). The material (an instance of M_ColorUnlit)
-    # needs "Used with Instanced Static Meshes" ticked on its parent.
-    GRIDLINE_MATERIAL = '/Game/Materials/M_BlackUnlit.M_BlackUnlit'
+    # (one actor, one draw call). The material, M_WhiteUnlit or M_BlackUnlit
+    # (display_settings.dark_mode, instances of M_ColorUnlit), needs "Used
+    # with Instanced Static Meshes" ticked on its parent.
 
     LABEL_OFFSET = 100.0    # top of a 4D+ block's label above the block (80 high)
     
@@ -873,6 +873,9 @@ class UnrealTableRenderer:
         try:
             text_component = actor.get_actor_component(component_name)
             if text_component:
+                if self.text_mode == '3d':
+                    import display_settings
+                    display_settings.paint_text(text_component)
                 text_component.Text = text
         except Exception as e:
             if self.aggressive_debug:
@@ -1106,7 +1109,7 @@ class UnrealTableRenderer:
             self._clear_gridlines()
         if not self.cylinder_mesh or self.world is None:
             return None
-        # MaterialInterface: GRIDLINE_MATERIAL is a material instance, which
+        # MaterialInterface: the wall material is a material instance, which
         # load_object(Material, ...) refuses to load
         from unreal_engine.classes import MaterialInterface
         actor = self.world.actor_spawn(Actor)
@@ -1114,7 +1117,9 @@ class UnrealTableRenderer:
         ism.Mobility = EComponentMobility.Movable
         ism.SetStaticMesh(self.cylinder_mesh)
         try:
-            ism.set_material(0, ue.load_object(MaterialInterface, self.GRIDLINE_MATERIAL))
+            import display_settings
+            ism.set_material(0, ue.load_object(MaterialInterface,
+                                               display_settings.material_path()))
         except Exception as e:
             ue.log_warning(f"Gridline material: {e}")
         # After add_actor_root_component, which resets the transform

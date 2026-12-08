@@ -49,7 +49,7 @@ class Main:
     def begin_play(self):
         startup_watch.begin('begin_play: setup')
         ue.log('Begin Play on Main class')
-        change_background("white_less_emissive")  # BP_SkySphere with the sun (time-of-day sun position)
+        change_background("stars")  # BP_SkySphere with the sun (time-of-day sun position)
         ue.log('Running startup')
         startup()
 
@@ -415,10 +415,10 @@ class Main:
 
     # Moving desktop-icon balls, all spawned at one spot with physics on.
     ICON_BALLS_ORIGIN = FVector(5850.0, -230.0, 200.0)
-    ICON_BALLS_MAX = 50        # cap on how many desktop icons to spawn
+    ICON_BALLS_MAX = 200       # cap on how many desktop icons to spawn
     ICON_BALLS_RANGE = 200.0   # UU; random offset from origin on every axis
     ICON_BALLS_MIN_GAP = 110.0 # UU; min distance between ball centers at spawn (sphere is 100 across)
-    ICON_BALLS_INTERVAL = 0.5  # seconds between spawns, so they don't pile up and explode
+    ICON_BALLS_INTERVAL = 0.125  # seconds between spawns (4x faster than 0.5), so they don't pile up and explode
     ICON_BALLS_SPEED = 150.0   # UU/s; max initial sideways speed
 
     def spawn_icon_balls(self):

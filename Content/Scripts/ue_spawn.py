@@ -1655,6 +1655,10 @@ def spawn_text3d(text='', location=None, rotation=None, scale=None,
         t3d = None
 
     if t3d is not None:
+        # White or black (display_settings.dark_mode); before the text, so
+        # the glyphs are built with it
+        import display_settings
+        display_settings.paint_text(t3d)
         try:
             t3d.Text = text
         except Exception as e:
@@ -1806,7 +1810,7 @@ _focus_tickers = []  # UEP GCs tickers with no live reference
 
 
 def spawn_focused_text3d_executor(text='', distance=700.0, focus_delay=0.1,
-                                  screen_x=0.75, screen_y=0.6):
+                                  screen_x=0.92, screen_y=0.85):
     """
     Spawn a Text3D executor in front of the player camera (upright, facing
     the camera) and give it keyboard focus with the caret at the end of
@@ -2150,6 +2154,93 @@ def spawn_camera_actor(location=None, rotation=None,
     return actor
 
 
+# spawn_web_browser — BP_WebBrowser (WidgetComponent hosting W_WebBrowser)
+# Clicking / typing / scrolling into it: actors/pyactor_web_browser_input.py
+
+WEB_BROWSER_BP_PATH = '/Game/Blueprints/Assets/BP_WebBrowser.BP_WebBrowser'
+WEB_BROWSER_DEFAULT_URL = 'https://www.google.com'
+
+
+def _normalize_url(url):
+    url = (url or '').strip()
+    if url and '://' not in url and not url.startswith(('about:', 'file:')):
+        url = 'https://' + url
+    return url
+
+
+def web_browser_load_url(actor, url):
+    """Point a spawned BP_WebBrowser at *url*. Returns True on success."""
+    from actors.pyactor_web_browser_input import browser_widget
+    url = _normalize_url(url)
+    try:
+        browser = browser_widget(actor)
+        if browser is None:
+            return False
+        browser.LoadURL(url)
+        return True
+    except Exception as e:
+        ue.log_warning(f'web_browser_load_url: {e}')
+        return False
+
+
+def spawn_web_browser(url=None, location=None, rotation=None, scale=None,
+                      draw_size=None, bp_path=WEB_BROWSER_BP_PATH,
+                      load_delay=0.25, interactive=True):
+    """Spawn BP_WebBrowser (a 3D WidgetComponent showing W_WebBrowser) and
+    open *url* in it ('www.x.com' gets https:// added).
+
+    The URL is set as the widget's InitialURL straight away, and LoadURL is
+    called again after *load_delay* seconds, because the Slate browser
+    only exists once the WidgetComponent has drawn the widget.
+
+    interactive: click the page to focus it (then type / scroll into it);
+                 click elsewhere or press Esc to let go.
+    draw_size:   optional (width, height) in pixels for the WidgetComponent.
+    """
+    from actors import pyactor_web_browser_input as web_input
+    url = _normalize_url(url or WEB_BROWSER_DEFAULT_URL)
+    actor = spawn_blueprint(bp_path, location, rotation, scale)
+    if actor is None:
+        ue.log_warning(f'spawn_web_browser: could not spawn {bp_path}')
+        return None
+
+    if draw_size is not None:
+        try:
+            from unreal_engine import FVector2D
+            comp = find_component(actor, web_input.WIDGET_COMPONENT)
+            comp.SetDrawSize(FVector2D(float(draw_size[0]),
+                                       float(draw_size[1])))
+        except Exception as e:
+            ue.log_warning(f'spawn_web_browser: SetDrawSize failed: {e}')
+
+    try:
+        browser = web_input.browser_widget(actor)
+        if browser is not None:
+            browser.set_property('InitialURL', url)
+    except Exception:
+        pass
+
+    def _load(_dt):
+        try:
+            browser = web_input.browser_widget(actor)
+            if (browser is not None and
+                    str(browser.GetUrl() or '').rstrip('/') != url.rstrip('/')):
+                browser.LoadURL(url)
+        except Exception as e:
+            ue.log_warning(f'spawn_web_browser: LoadURL failed: {e}')
+        return False
+
+    _focus_tickers.append(ue.add_ticker(_load, load_delay))
+    del _focus_tickers[:-8]
+
+    if interactive:
+        try:
+            web_input.register(actor)
+        except Exception as e:
+            ue.log_warning(f'spawn_web_browser: input not set up: {e}')
+    return actor
+
+
 # spawn_file_explorer — dynamic PyActor hosting the FileExplorer component
 
 def spawn_file_explorer(location=None, rotation=None,
@@ -2459,6 +2550,9 @@ PYACTOR_KEYWORDS = {'pyactor', 'py_actor', 'pyactorempty'}
 FILE_EXPLORER_KEYWORDS = {'file_explorer', 'fileexplorer', 'explorer', 'files'}
 SHELL_KEYWORDS = {'shell', 'terminal', 'shell_executor'}
 LATEX_KEYWORDS = {'latex', 'tex', 'formula', 'equation'}
+BROWSER_KEYWORDS = {'browser', 'web_browser', 'webbrowser', 'internet_browser',
+                    'internetbrowser', 'web'}
+URL_PREFIXES = ('http://', 'https://', 'www.')
 
 def spawn_icon(pil_image, location=None, rotation=None, scale=None,
                material_path='/Game/Materials/M_Icon.M_Icon',
@@ -2644,6 +2738,8 @@ def _detect_type(path_or_name):
     if lower in FILE_EXPLORER_KEYWORDS: return 'file_explorer'
     if lower in SHELL_KEYWORDS:   return 'shell'
     if lower in LATEX_KEYWORDS:   return 'latex'
+    if lower in BROWSER_KEYWORDS: return 'browser'
+    if lower.startswith(URL_PREFIXES): return 'browser'
     if lower.endswith(TABLE_EXTS): return 'table'
     ext = os.path.splitext(lower)[1]
     if ext in IMAGE_EXTS:         return 'image'
@@ -2722,6 +2818,9 @@ def spawn(
     # Gizmo
     gizmo_uobject=None,
     gizmo_input_manager=None,
+    # Web browser (BP_WebBrowser)
+    url=None,
+    draw_size=None,
     # Common — applies to spawn_icon-style functions
     component_name=None,
     source_path=None,
@@ -2744,6 +2843,8 @@ def spawn(
     camera_pawn 'camera_pawn' 'flycam'      (DefaultPawn + CineCameraComponent,
                                              possessable and flyable)
     earth       'earth' 'globe' 'cesium'  (Cesium globe via BP_CesiumEarth)
+    browser     'browser' 'web_browser' 'internet_browser' 'web', or any
+                'http(s)://…' / 'www.…' string  (BP_WebBrowser; url=)
     blueprint   '/Game/…' UE content path
     class       pass uclass= parameter
 
@@ -2777,7 +2878,7 @@ def spawn(
             f'spawn: cannot detect type for "{path_or_type}". '
             'Pass type= explicitly. '
             'Supported: image, video, sound, obj, primitive, camera, earth, '
-            'table, sysmon, desktop, class, blueprint.'
+            'table, sysmon, desktop, browser, class, blueprint.'
         )
         return None
 
@@ -2878,6 +2979,13 @@ def spawn(
     elif detected == 'shell':
         return spawn_focused_shell_executor(location=location, rotation=rotation,
                                             scale=scale)
+
+    elif detected == 'browser':
+        page = url
+        if page is None and path_or_type.lower().startswith(URL_PREFIXES):
+            page = path_or_type
+        return spawn_web_browser(page, location, rotation, scale,
+                                 draw_size=draw_size)
 
     elif detected == 'latex':
         return spawn_latex(text, location, rotation, scale,
@@ -3005,6 +3113,11 @@ def spawn(
 #
 # # Earth — via spawn_earth directly with preset string
 # earth = spawn_earth(preset='satellite_labels', location=FVector(0, 0, 0))
+#
+# # Web browser (BP_WebBrowser)
+# web = spawn('browser', url='https://starcel.net', location=FVector(0, 0, 200))
+# web = spawn('https://www.wikipedia.org')       # URL string -> browser
+# web_browser_load_url(web, 'news.ycombinator.com')
 #
 # # Blueprint
 # bp_actor = spawn('/Game/Blueprints/BP_Cell', location=FVector(300, 0, 0))

@@ -2,16 +2,18 @@ import os
 import subprocess
 import unreal_engine as ue
 from unreal_engine import FVector
-from system_tools import icon_picker
+from system_tools import sphere_buttons
 
 # Python component: hover-shrink + clickable file-open for spawn_icon
 #
 # CRASH NOTE: do NOT call `smc.bind_event('OnClicked', ...)` — two-param
 # sparse delegates crash UEP at UEPyModule.cpp:4502.
 #
-# HOVER/CLICK: resolved by icon_picker (screen-space with a pixel margin),
-# NOT by UE's OnBeginCursorOver. See icon_picker.py for why the shared state
-# can't live on this class (UEP reloads this module once per icon component).
+# HOVER/CLICK: resolved by sphere_buttons (screen-space with a pixel margin),
+# NOT by UE's OnBeginCursorOver. See sphere_buttons.py for why the shared
+# state can't live on this class (UEP reloads this module once per icon
+# component). IconSphere is one of its targets; it keeps its own shrink, as
+# its scale is read late and may be uneven and physics-simulated.
 
 
 def _open_with_default_app(path):
@@ -62,14 +64,14 @@ class IconSphere:
             except Exception:
                 continue
 
-        icon_picker.register(self)
+        sphere_buttons.register(self)
         ue.log(f'IconSphere: ready  owner={self.name()}  '
                f'pc={self.player_controller is not None}')
 
     def end_play(self, reason):
-        icon_picker.unregister(self)
+        sphere_buttons.unregister(self)
 
-    # Called by icon_picker
+    # Called by sphere_buttons (the target interface)
 
     def name(self):
         try:
@@ -120,7 +122,7 @@ class IconSphere:
             return
 
         if self.player_controller is not None:
-            icon_picker.maybe_run(self.player_controller, dt)
+            sphere_buttons.update(self.player_controller, dt)
 
         # hover scale lerp
         cur = self.uobject.get_actor_scale()

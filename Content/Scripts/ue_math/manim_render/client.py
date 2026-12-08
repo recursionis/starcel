@@ -3,7 +3,7 @@ client.py - the Unreal side: have scenes recorded, play them, click to start.
 
     ManimPlayer(location, job)      one scene in the world, with its sphere
     make_job(scene, path, code)     what to record, and where it is cached
-    WORKER                          the Python process that records
+    WORKER                          the Python processes that record (WORKERS at once)
 
 Nothing here imports manim. Imports of Unreal are inside functions, so the
 playback logic can be tested without it.
@@ -26,23 +26,16 @@ from typing import Dict, List, Optional
 
 import numpy as np
 
+from system_tools.sphere_buttons import COLORS  # state -> colour of the sphere
 from ue_math.manim_render import worker as _worker
 from ue_math.manim_render.actors import TO_UE, matrix_rotator
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 EXAMPLES_PATH = os.path.join(HERE, 'examples.py')
-RENDERER_VERSION = 4            # bump with any change to what is recorded
+RENDERER_VERSION = 5            # bump with any change to what is recorded
 FRAME_W, FRAME_H = 128 / 9, 8.0 # manim's frame
 POLL = 0.25                     # seconds between looks at the index
-
-# State -> colour of the sphere (linear)
-COLORS = {
-    'baking':  (0.18, 0.18, 0.18),
-    'ready':   (0.02, 0.60, 0.05),
-    'playing': (0.90, 0.65, 0.02),
-    'paused':  (0.05, 0.20, 0.90),
-    'error':   (0.80, 0.02, 0.02),
-}
+WORKERS = max(1, min(4, (os.cpu_count() or 2) // 3))  # recording at once
 
 
 def _log(message: str, warning: bool = False):
@@ -65,6 +58,46 @@ def example_names() -> List[str]:
     return []
 
 
+_DEFS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+
+
+def scene_source(source: bytes, scene: Optional[str]) -> bytes:
+    """What of *source* the recording of *scene* depends on: its class, the
+    functions and classes that it or the module's other statements name (and
+    those name, ...), and those statements. Not the other scenes, EXAMPLES,
+    docstrings of the module or comments: adding or editing one example
+    doesn't record the others again. The whole source when it doesn't parse
+    or *scene* isn't defined at the top of it."""
+    try:
+        tree = ast.parse(source)
+    except (SyntaxError, ValueError):
+        return source
+    defs: Dict[str, list] = {}
+    for node in tree.body:
+        if isinstance(node, _DEFS):
+            defs.setdefault(node.name, []).append(node)
+    if not scene or scene not in defs:
+        return source
+
+    def ignored(i, node):
+        if i == 0 and isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant):
+            return True                         # the module's docstring
+        return (isinstance(node, ast.Assign) and len(node.targets) == 1
+                and getattr(node.targets[0], 'id', None) == 'EXAMPLES')
+
+    shared = [n for i, n in enumerate(tree.body)
+              if not isinstance(n, _DEFS) and not ignored(i, n)]
+    used, todo = {scene}, shared + defs[scene]
+    while todo:
+        for n in ast.walk(todo.pop()):
+            if isinstance(n, ast.Name) and n.id in defs and n.id not in used:
+                used.add(n.id)
+                todo += defs[n.id]
+    keep = {id(n) for n in shared}
+    return '\n'.join(ast.dump(n) for n in tree.body
+                     if id(n) in keep or getattr(n, 'name', None) in used).encode()
+
+
 def make_job(scene: str = None, path: str = None, code: str = None,
              fps: int = 30, root: str = None) -> dict:
     """What to record. Without path or code, *scene* is one of the examples."""
@@ -76,7 +109,7 @@ def make_job(scene: str = None, path: str = None, code: str = None,
         with open(path, 'rb') as fh:
             source = fh.read()
     key = hashlib.sha1(b'|'.join([
-        source, (scene or '').encode(), str(fps).encode(),
+        scene_source(source, scene), (scene or '').encode(), str(fps).encode(),
         str(RENDERER_VERSION).encode()])).hexdigest()[:16]
     directory = os.path.join(root, f'{scene or "scene"}_{key}')
     if code is not None:
@@ -179,51 +212,140 @@ def find_python() -> Optional[str]:
         return sys.executable
 
 
-class Worker:
+def launch(slot: int):
+    """Start worker.py --serve; slot 0 logs to worker.log, slot 1 to worker2.log, ..."""
+    python = find_python()
+    if python is None:
+        raise RuntimeError('no external Python found (see pyactor_sysmon)')
+    root = _worker.cache_root()
+    os.makedirs(root, exist_ok=True)
+    env = dict(os.environ, PYTHONIOENCODING='utf-8')
+    with open(os.path.join(root, _worker.log_name(slot)), 'w', encoding='utf-8') as log:
+        proc = subprocess.Popen(
+            [python, '-W', 'ignore', os.path.join(HERE, 'worker.py'), '--serve',
+             '--slot', str(slot)],
+            cwd=root, env=env, stdin=subprocess.PIPE, stdout=log, stderr=log,
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+    _log(f'worker {slot + 1} started (PID {proc.pid})')
+    return proc
 
-    def __init__(self):
+
+class _Slot:
+    """One worker process and the job it was last given."""
+
+    def __init__(self, n: int):
+        self.n = n
         self.proc = None
-        self.users = set()          # players that still need it
+        self.dir = None             # that job's directory; None when it is free
+        self.users = set()          # players waiting for that job
 
     def running(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
 
-    def start(self):
-        python = find_python()
-        if python is None:
-            raise RuntimeError('no external Python found (see pyactor_sysmon)')
-        root = _worker.cache_root()
-        os.makedirs(root, exist_ok=True)
-        env = dict(os.environ, PYTHONIOENCODING='utf-8')
-        with open(os.path.join(root, 'worker.log'), 'w', encoding='utf-8') as log:
-            self.proc = subprocess.Popen(
-                [python, '-W', 'ignore', os.path.join(HERE, 'worker.py'), '--serve'],
-                cwd=root, env=env, stdin=subprocess.PIPE, stdout=log, stderr=log,
-                creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
-        _log(f'worker started (PID {self.proc.pid})')
+
+class Worker:
+    """
+    Up to *size* worker processes, each recording one scene at a time. Jobs
+    wait here until a process is free, not in the stdin of a busy one, so a
+    short scene isn't stuck behind a long one. Players that want the same
+    directory share a job.
+    """
+
+    def __init__(self, size: int = None, launch=launch):
+        self.launch = launch
+        self.slots = [_Slot(n) for n in range(size or WORKERS)]
+        self.queue: List[list] = []     # [job, set of players], oldest first
+        self.retired = []               # processes told to end, maybe still busy
+
+    @property
+    def users(self) -> set:
+        """Players that still need a process."""
+        return set().union(*(s.users for s in self.slots), *(u for _, u in self.queue))
+
+    def running(self, user=None) -> bool:
+        """Is *user*'s job waiting, or being recorded by a living process?
+        Without *user*: is any process alive."""
+        if user is None:
+            return any(s.running() for s in self.slots)
+        if any(user in users for _, users in self.queue):
+            return True
+        return any(s.running() for s in self.slots if user in s.users)
 
     def submit(self, job: dict, user):
-        if not self.running():
-            self.start()
-        self.users.add(user)
-        self.proc.stdin.write((json.dumps(job) + '\n').encode())
-        self.proc.stdin.flush()
+        """Have *job* recorded for *user*; RuntimeError when no process can
+        be started."""
+        self.release(user)              # one job at a time
+        for s in self.slots:
+            if s.dir == job['dir'] and s.running():
+                s.users.add(user)
+                return
+        for queued, users in self.queue:
+            if queued['dir'] == job['dir']:
+                users.add(user)
+                return
+        self.queue.append([job, {user}])
+        error = self._dispatch()
+        if error is not None:
+            raise RuntimeError(error)
+
+    def _dispatch(self) -> Optional[str]:
+        """Give waiting jobs to free processes, starting them as needed. When
+        none can be started and none is running, empties the queue (whose
+        players then see that nothing is running) and says why."""
+        error = None
+        for s in self.slots:
+            if not self.queue:
+                break
+            if s.dir is not None:
+                continue
+            if not s.running():
+                s.proc = None
+                try:
+                    s.proc = self.launch(s.n)
+                except Exception as e:
+                    error = repr(e)
+                    continue
+            job, s.users = self.queue.pop(0)
+            s.dir = job['dir']
+            try:
+                s.proc.stdin.write((json.dumps(job) + '\n').encode())
+                s.proc.stdin.flush()
+            except OSError:                     # it died: its players will see
+                pass
+        if error is None or not self.queue or self.running():
+            return None
+        self.queue = []
+        return error
 
     def release(self, user, closing: bool = False):
-        """*user* needs nothing more. The last one ends the process: at once
-        when closing (the level is going away), else when it has finished."""
-        if user not in self.users:
-            return
-        self.users.discard(user)
-        if self.users or self.proc is None:
-            return
-        proc, self.proc = self.proc, None
-        try:
-            proc.stdin.close()
-            if closing:
-                proc.terminate()
-        except OSError:
-            pass
+        """*user* needs nothing more. A process left with nothing to do ends
+        when it has finished; at once when the last player is closing (the
+        level is going away)."""
+        for entry in list(self.queue):
+            entry[1].discard(user)
+            if not entry[1]:
+                self.queue.remove(entry)
+        for s in self.slots:
+            if user in s.users:
+                s.users.discard(user)
+                if not s.users:
+                    s.dir = None
+        self._dispatch()
+        for s in self.slots:
+            if s.dir is None and s.proc is not None:
+                proc, s.proc = s.proc, None
+                self.retired.append(proc)
+                try:
+                    proc.stdin.close()
+                except OSError:
+                    pass
+        if closing and not self.users:
+            for proc in self.retired:
+                try:
+                    proc.terminate()
+                except OSError:
+                    pass
+        self.retired = [p for p in self.retired if p.poll() is None]
 
 
 WORKER = Worker()
@@ -249,37 +371,6 @@ def camera_transform(camera, uu: float):
     k = np.linalg.norm(m[:, 0])
     R = TO_UE @ (m[:, :3] / k) @ TO_UE.T
     return TO_UE @ m[:, 3] * uu, matrix_rotator(R), float(k) * uu / 100.0
-
-
-# THE SPHERE
-
-class Button:
-    """What icon_picker needs to know about a clickable sphere."""
-
-    SHRINK, SPEED, UNIT_RADIUS = 0.2, 8.0, 50.0
-
-    def __init__(self, actor, label: str, on_click):
-        self.uobject = actor
-        self.label, self.on_click = label, on_click
-        self.base_scale = actor.get_actor_scale()
-        self.factor = self.target = 1.0
-
-    def name(self):
-        return self.label
-
-    def pick_radius(self):
-        return self.UNIT_RADIUS * self.base_scale.x
-
-    def set_hovered(self, hovered):
-        self.target = 1.0 - self.SHRINK if hovered else 1.0
-
-    def tick(self, dt):
-        if abs(self.target - self.factor) < 1e-3:
-            return
-        from unreal_engine import FVector
-        self.factor += (self.target - self.factor) * min(1.0, self.SPEED * dt)
-        s = self.base_scale.x * self.factor
-        self.uobject.set_actor_scale(FVector(s, s, s))
 
 
 # THE PLAYER
@@ -336,6 +427,7 @@ class ManimPlayer:
             self.shown = None
         r = self.recording
         if self.state in ('baking', 'playing') and r.error:
+            self._submitted = False
             WORKER.release(self)
             self._fail(r.error)
         elif r.done and self._submitted:
@@ -345,11 +437,11 @@ class ManimPlayer:
                 _log(f'{self.label}: {w}', warning=True)
             _log(f'{self.label}: recorded {r.done["duration"]:.1f} s '
                  f'in {r.done["seconds"]:.1f} s')
-        elif self._submitted and not r.done and not WORKER.running():
+        elif self._submitted and not r.done and not WORKER.running(self):
             WORKER.release(self)
             self._submitted = False
             if not os.path.exists(os.path.join(r.directory, 'lock')):
-                self._fail('the worker stopped; see Saved/Manim/worker.log')
+                self._fail('the worker stopped; see Saved/Manim/worker*.log')
         if self.state == 'baking':
             if self.wants_play and r.chunks:
                 self._play()
@@ -473,14 +565,14 @@ class UnrealView:
     """The sphere, the panel and the stage of one player."""
 
     def __init__(self, location, uu, label, on_click, panel=False):
-        from system_tools import icon_picker
+        from system_tools.sphere_buttons import SphereButton
         from ue_math.manim_render.stage import Stage
         from ue_math.ue_math_plotter import UnrealActorFactory
         from unreal_engine_tools import get_world
         self._origin, self.uu, self.label = location, uu, label
         self.world = get_world()
         self.stage = Stage(self.world, self._place)
-        # an actor for the sphere: it is a button, and self.mid recolours it
+        # an actor for the sphere: a SphereButton, which its mid recolours
         self.factory = UnrealActorFactory(self.world, location, instanced=False)
         self.load, self.show, self.unload = (
             self.stage.load, self.stage.show, self.stage.clear)
@@ -490,10 +582,9 @@ class UnrealView:
         if sphere is None:
             raise RuntimeError('could not spawn the sphere')
         self.sphere = sphere
-        self.mid = self.factory._last_mid
-        self.button = Button(sphere, f'manim {label}', on_click)
-        icon_picker.register(self.button)
-        self.pc = self.panel = None
+        self.button = SphereButton(sphere, f'manim {label}', on_click,
+                                   self.factory._last_mid)
+        self.panel = None
         if panel:
             self._make_panel()
 
@@ -519,9 +610,7 @@ class UnrealView:
         return FVector(*(float(x) for x in TO_UE @ np.array(p, float) * self.uu))
 
     def set_color(self, color):
-        from unreal_engine import FVector
-        if self.mid is not None:
-            self.mid.set_material_vector_parameter('Color', FVector(*color))
+        self.button.set_color(color)
 
     def _place(self, actor, camera):
         from unreal_engine import FRotator, FTransform, FVector
@@ -559,19 +648,9 @@ class UnrealView:
     # every frame
 
     def tick(self, dt):
-        from system_tools import icon_picker
-        if self.pc is None:
-            self.pc = self.button.uobject.get_player_controller()
-        if self.pc is not None:
-            icon_picker.maybe_run(self.pc, dt)
         self.button.tick(dt)
         self.stage.tick()
 
     def close(self):
-        from system_tools import icon_picker
-        icon_picker.unregister(self.button)
+        self.button.destroy()
         self.stage.destroy()
-        try:
-            self.button.uobject.actor_destroy()
-        except Exception:
-            pass

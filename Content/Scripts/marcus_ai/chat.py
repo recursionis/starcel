@@ -3,13 +3,15 @@ chat.py - marcus(): the conversation, on Unreal's thread
 
     marcus("Hello")         say something to him
     marcus.chat()           open the text to type into (like clicking him)
+    marcus.listen()         say it into the microphone instead (again: done)
     marcus.stop()           be quiet
     marcus.forget()         start a new conversation
     marcus.play('Frolic')   act out a clip or posture
     marcus.come()           walk to the player
 
-Gemini (brain.py) and the voice run on threads of their own. They leave what
-they have in queues, which tick() empties; Unreal is only touched in tick().
+Gemini (brain.py), the voice and the ears (ears.py) run on threads of their
+own. They leave what they have in queues, which tick() empties; Unreal is only
+touched in tick().
 """
 
 import math
@@ -22,6 +24,7 @@ from concurrent.futures import Future, TimeoutError
 
 from marcus_ai import animations, config, voice
 from marcus_ai.brain import Brain
+from marcus_ai.ears import Ears
 from marcus_ai.tools import ToolError, Toolbox
 
 GAME_TIMEOUT = 120.0        # seconds for a tool to run in the game
@@ -76,8 +79,8 @@ class Question:
 
 class Marcus:
 
-    def __init__(self, make_brain=Brain):
-        self._make_brain = make_brain
+    def __init__(self, make_brain=Brain, make_ears=Ears):
+        self._make_brain, self._make_ears = make_brain, make_ears
         self.actor = self.body = None
         self.box = None             # a chatbox.ChatBox, where a map has one
         self.always_face = False    # turn to the player even when idle
@@ -104,6 +107,8 @@ class Marcus:
         self._now = 0.0
         self._spawned = False
         self._left_typing = False   # was the user typing when they left the game?
+        self._ears = None           # an ears.Ears while it listens or transcribes
+        self.hearing = None         # None, 'listening' or 'transcribing'
 
     # FOR THE USER
 
@@ -123,10 +128,7 @@ class Marcus:
             self._questions[0].answer(word in YES)
             if word in YES or word in NO:
                 return              # anything else is a no and a message
-        if self.actor is None and not self._spawned:
-            from marcus_ai.game import spawn_marcus
-            self._spawned = True    # he attaches on his first tick
-            spawn_marcus()
+        self._ensure_spawned()
         self.stop()
         if self.box is not None:
             self.box.log.end()
@@ -143,8 +145,33 @@ class Marcus:
         if in_game():
             self(text)
 
+    def listen(self):
+        """Hear what is said into the microphone (ears.py) and send it, as if
+        typed. It ends at a pause after speaking; called again while it
+        listens, it ends there."""
+        if self._ears is not None:
+            if self.hearing == 'listening':
+                self._ears.stop()
+            return
+        try:
+            cfg = config.load()
+        except ValueError as e:
+            _log(str(e), True)
+            self._show(str(e))
+            return
+        self._ensure_spawned()
+        if not self._questions:
+            self.stop()             # and not hear himself
+        life, events = self.life, self._events
+        ears = self._make_ears(cfg)
+        self._ears, self.hearing = ears, 'listening'
+        ears.start(lambda kind, value: events.put((life, 'hear', (ears, kind, value))))
+
     def stop(self):
-        """Stop talking."""
+        """Stop talking, and listening."""
+        if self._ears is not None:
+            self._ears.cancel()
+            self._ears = self.hearing = None
         self.speech += 1
         self._waiting = 0
         if self._sound is not None:
@@ -210,6 +237,12 @@ class Marcus:
             return text
         return text[:MAX_ASKED] + f'\n(and {len(text) - MAX_ASKED} more characters, in the log)'
 
+    def _ensure_spawned(self):
+        if self.actor is None and not self._spawned:
+            from marcus_ai.game import spawn_marcus
+            self._spawned = True    # he attaches on his first tick
+            spawn_marcus()
+
     @staticmethod
     def _user_is_typing():
         try:
@@ -230,6 +263,8 @@ class Marcus:
             return
         for q in self._questions:
             q.answer(False)
+        if self._ears is not None:
+            self._ears.cancel()
         if self.brain is not None:
             self.brain.close()
         self._to_voice.put(None)
@@ -263,10 +298,15 @@ class Marcus:
             self._clear_at = self._now + LINGER
         if not self.body.mouth.speaking:
             self._say_next()
+        box = self.box
+        if box is not None and getattr(box, 'mic', self.hearing) != self.hearing:
+            box.hearing(self.hearing)       # its microphone button
         mind = self.body.mind
         mind.mode = ('talk' if self.body.mouth.speaking else
-                     'think' if self._thinking or self._waiting else
-                     'listen' if self.typing or getattr(self.box, 'listening', False)
+                     'think' if self._thinking or self._waiting
+                     or self.hearing == 'transcribing' else
+                     'listen' if self.typing or self.hearing
+                     or getattr(self.box, 'listening', False)
                      else 'idle')
         if mind.mode != 'idle' and self.body.target is None:
             self.body.face_player = True
@@ -371,6 +411,28 @@ class Marcus:
                     if self.box.log.status.startswith('('):
                         self.box.status('')
                 self._last = ('', 0.0) if not self._questions else self._last
+            elif kind == 'hear':
+                self._heard(*text)
+
+    def _heard(self, ears, kind, value):
+        """What the ears (ears.py) tell, on Unreal's thread."""
+        if ears is not self._ears:
+            return                  # stopped since
+        if kind == 'status':
+            self.hearing = value
+            if not self._questions:
+                self._show(f'({value})', keep=True)
+            return
+        self._ears = self.hearing = None
+        if kind == 'error':
+            _log(f'could not hear: {value}', True)
+            if not self._questions:
+                self._show(value)
+                self._clear_at = self._now + 3 * LINGER
+        elif value:
+            self(value)
+        elif not self._questions:
+            self._show("Marcus didn't hear anything.")
 
     def _ensure_voice(self):
         if self._voice_thread is None:

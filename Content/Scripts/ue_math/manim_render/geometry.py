@@ -269,6 +269,10 @@ class PartCache:
     def __init__(self, size: int = 6000):
         self.store: OrderedDict = OrderedDict()
         self.size = size
+        self.rings: Dict[str, int] = {}             # meshes of PowerRings: numbers
+        self.new_rings: List[Tuple[int, Part]] = []  # those not written yet
+        self.frozen: Dict[str, int] = {}            # of FrozenMeshes (frozen.py)
+        self.new_frozen: List[Tuple[int, Part]] = []
 
     def get(self, key, make):
         if key in self.store:

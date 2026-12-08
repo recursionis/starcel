@@ -1,7 +1,9 @@
 """
-tests.py - checks of marcus_ai without Unreal, Gemini or TikTok
+tests.py - checks of marcus_ai without Unreal, Gemini, TikTok or Speech-to-Text
 
     python -m marcus_ai.tests       (in Content/Scripts)
+
+The microphone itself is only tried with MARCUS_MIC=1 (it records a second).
 """
 
 import base64
@@ -22,7 +24,7 @@ sys.modules.setdefault('unreal_engine', None)      # the stub doesn't import
 import numpy as np                                  # noqa: E402
 
 from marcus_ai import animations as A               # noqa: E402
-from marcus_ai import body, brain, chat, chatbox, config, tools, voice   # noqa: E402
+from marcus_ai import body, brain, chat, chatbox, config, ears, tools, voice   # noqa: E402
 
 CLIPS = os.path.join(config.PROJECT, 'Content', 'Models', 'marcus', 'animations')
 
@@ -187,6 +189,199 @@ class Voice(unittest.TestCase):
         self.assertAlmostEqual(len(voice.decode(mp3)) / 2 / voice.RATE, 1.0, delta=0.1)
         with self.assertRaises(voice.VoiceError):
             voice.decode(b'not sound')
+
+
+def tone(seconds, loud=6000, rate=ears.RATE):
+    t = np.arange(int(seconds * rate)) / rate
+    return (np.sin(2 * np.pi * 220 * t) * loud).astype(np.int16).tobytes()
+
+
+def hiss(seconds, loud=40, rate=ears.RATE):
+    return np.random.default_rng(1).normal(0, loud, int(seconds * rate)).astype(np.int16).tobytes()
+
+
+class FakeMic:
+    """Gives *pcm* a buffer at a time, then the room's hiss (*after*) for ever.
+    *stop*: an Event set after that many reads."""
+
+    def __init__(self, pcm, after=hiss(0.1), stop=None):
+        self.rate, self.pcm, self.after = ears.RATE, pcm, after
+        self.size = 2 * int(ears.RATE * ears.CHUNK)
+        self.reads, self.stop, self.open = 0, stop, None
+
+    def __enter__(self):
+        self.open = True
+        return self
+
+    def __exit__(self, *exc):
+        self.open = False
+
+    def read(self, timeout=0.25):
+        self.reads += 1
+        if self.stop and self.reads >= self.stop[1]:
+            self.stop[0].set()
+        if self.pcm:
+            data, self.pcm = self.pcm[:self.size], self.pcm[self.size:]
+            return data
+        return self.after
+
+
+class Hearing(unittest.TestCase):
+
+    def ends(self, pcm, after=hiss(0.1), **kw):
+        """(what Pause said, after how many seconds) for *pcm*, then *after*."""
+        p, mic = ears.Pause(**kw), FakeMic(pcm, after)
+        for _ in range(2000):
+            said = p.feed(mic.read())
+            if said:
+                return said, round(p.seconds, 2)
+
+    def test_pause(self):
+        self.assertEqual(self.ends(hiss(0.5) + tone(1.0)), ('pause', 2.7))
+        self.assertEqual(self.ends(tone(1.0), pause=0.5), ('pause', 1.5))
+        # A pause for breath within the speech doesn't end it
+        self.assertEqual(self.ends(tone(1.0) + hiss(0.6) + tone(1.0)), ('pause', 3.8))
+        self.assertEqual(self.ends(tone(0.3, loud=900) + hiss(0.5) + tone(1.0, loud=900)),
+                         ('pause', 3.0))
+        # Speaking at once: counted when the quiet after it shows the room
+        self.assertEqual(self.ends(tone(0.5)), ('pause', 1.7))
+
+    def test_noisy_room(self):
+        # A fan is not speech; speech over it is heard, and ends when the speech does
+        fan = hiss(0.1, loud=600)
+        self.assertEqual(self.ends(b'', after=fan), ('nothing', ears.WAIT))
+        p, mic = ears.Pause(), FakeMic(fan * 60 + tone(1.5, loud=8000), after=fan)
+        said = None
+        while not said:
+            said = p.feed(mic.read())
+        self.assertEqual((said, round(p.seconds, 2)), ('pause', 6.0 + 1.5 + 1.2))
+
+    def test_nobody_speaks(self):
+        self.assertEqual(self.ends(b''), ('nothing', ears.WAIT))
+        self.assertEqual(self.ends(tone(0.1)), ('nothing', ears.WAIT))     # a click
+
+    def test_full(self):
+        p, n, said = ears.Pause(), 0, None
+        while not said:             # talking on and on, with breaths
+            said = p.feed(tone(0.1) if n % 8 < 6 else hiss(0.1))
+            n += 1
+        self.assertEqual((said, round(p.seconds, 2)), ('full', ears.LONGEST))
+
+    def hear(self, mic, cfg=None, answer='hello Marcus', stop=None):
+        events, sent = [], []
+
+        def recognize(pcm, cfg, rate):
+            sent.append((pcm, rate))
+            return answer
+        ears.listen(dict(cfg or {}), stop or threading.Event(),
+                    lambda kind, value: events.append((kind, value)), lambda name: mic, recognize)
+        self.assertFalse(mic.open)
+        return events, sent
+
+    def test_listen(self):
+        events, sent = self.hear(FakeMic(hiss(0.5) + tone(1.0)))
+        self.assertEqual(events, [('status', 'listening'), ('status', 'transcribing'),
+                                  ('text', 'hello Marcus')])
+        self.assertEqual(len(sent[0][0]), 2 * int(2.7 * ears.RATE))
+        self.assertEqual(sent[0][1], ears.RATE)
+
+    def test_nothing_said(self):
+        events, sent = self.hear(FakeMic(b''))
+        self.assertEqual(events[-1], ('text', ''))
+        self.assertEqual(sent, [])
+
+    def test_stopped(self):
+        # Stopped by the user: quiet speech is sent all the same
+        stop = threading.Event()
+        events, sent = self.hear(FakeMic(tone(2.0, loud=100), stop=(stop, 10)), stop=stop)
+        self.assertEqual(events[-1], ('text', 'hello Marcus'))
+        self.assertEqual(len(sent[0][0]), 2 * int(1.0 * ears.RATE))
+        stop = threading.Event()
+        events, sent = self.hear(FakeMic(b'', stop=(stop, 2)), stop=stop)
+        self.assertEqual((events[-1], sent), (('text', ''), []))      # too short
+
+    def test_silent_microphone(self):
+        events, _ = self.hear(FakeMic(b'', after=b'\0' * 3200))
+        self.assertEqual(events[-1][0], 'error')
+        self.assertIn('Privacy', events[-1][1])
+
+    def test_broken_microphone(self):
+        def broken(name):
+            raise ears.HearingError('There is no microphone.')
+        events = []
+        ears.listen({}, threading.Event(), lambda *e: events.append(e), broken)
+        self.assertEqual(events[-1], ('error', 'There is no microphone.'))
+
+    def test_request(self):
+        sent = {}
+
+        def post(url, **kw):
+            sent.update(kw, url=url)
+            return NS(status_code=200, json=lambda: {'results': [
+                {'alternatives': [{'transcript': 'Hello Marcus.', 'confidence': 0.9}]},
+                {'alternatives': [{'transcript': ' How are you?'}]}]})
+        cfg = dict(config.DEFAULTS, gemini_api_key='GEM', google_stt_api_key='STT')
+        with mock.patch('requests.post', post):
+            self.assertEqual(ears.transcribe(b'\1\0' * 10, cfg), 'Hello Marcus. How are you?')
+        self.assertEqual(sent['url'], ears.URL)
+        self.assertEqual(sent['headers'], {'x-goog-api-key': 'STT'})
+        c = sent['json']['config']
+        self.assertEqual((c['encoding'], c['sampleRateHertz'], c['languageCode'], c['model']),
+                         ('LINEAR16', 16000, 'en-US', 'latest_long'))
+        self.assertEqual(base64.b64decode(sent['json']['audio']['content']), b'\1\0' * 10)
+        # Without a key of its own, Gemini's
+        with mock.patch('requests.post', post):
+            ears.transcribe(b'', dict(cfg, google_stt_api_key=''))
+        self.assertEqual(sent['headers'], {'x-goog-api-key': 'GEM'})
+
+    def test_nothing_heard(self):
+        with mock.patch('requests.post', lambda url, **kw: NS(status_code=200, json=lambda: {})):
+            self.assertEqual(ears.transcribe(b'', {'google_stt_api_key': 'k'}), '')
+
+    def test_request_errors(self):
+        with self.assertRaisesRegex(ears.HearingError, 'google_stt_api_key'):
+            ears.transcribe(b'', {})
+        refused = NS(status_code=403, json=lambda: {'error': {
+            'message': 'Cloud Speech-to-Text API has not been used in project 1.\nMore'}})
+        with mock.patch('requests.post', lambda url, **kw: refused):
+            with self.assertRaisesRegex(ears.HearingError, 'gemini_api_key.*not been used.*'
+                                                           'enabled'):
+                ears.transcribe(b'', {'gemini_api_key': 'k'})
+        import requests
+
+        def timeout(url, **kw):
+            raise requests.Timeout()
+        with mock.patch('requests.post', timeout):
+            with self.assertRaisesRegex(ears.HearingError, 'too long'):
+                ears.transcribe(b'', {'gemini_api_key': 'k'})
+
+    def test_cancel(self):
+        events, go = [], threading.Event()
+
+        def recognize(pcm, cfg, rate):
+            go.wait(5)
+            return 'late'
+        e = ears.Ears({}, lambda name: FakeMic(tone(0.5)), recognize)
+        e.start(lambda *a: events.append(a))
+        end = time.monotonic() + 5
+        while ('status', 'transcribing') not in events and time.monotonic() < end:
+            time.sleep(0.01)
+        e.cancel()
+        go.set()
+        e._thread.join(5)
+        self.assertFalse(e.alive)
+        self.assertEqual(events, [('status', 'listening'), ('status', 'transcribing')])
+
+    def test_microphone(self):
+        if os.environ.get('MARCUS_MIC') != '1' or os.name != 'nt':
+            self.skipTest('MARCUS_MIC=1 records a second')
+        self.assertTrue(ears.microphones())
+        got = b''
+        with ears.Microphone() as mic:
+            end = time.monotonic() + 1.0
+            while time.monotonic() < end:
+                got += mic.read()
+        self.assertAlmostEqual(len(got) / 2 / ears.RATE, 1.0, delta=0.25)
 
 
 class Folder(unittest.TestCase):
@@ -497,6 +692,20 @@ class FakeBrain:
         pass
 
 
+class FakeEars:
+    def __init__(self, cfg):
+        self.cfg, self.stopped, self.cancelled = cfg, False, False
+
+    def start(self, heard):
+        self.heard = heard
+
+    def stop(self):
+        self.stopped = True
+
+    def cancel(self):
+        self.cancelled = True
+
+
 class Chat(Folder):
 
     def setUp(self):
@@ -589,6 +798,96 @@ class Chat(Folder):
         self.assertTrue(got[0][1])
         self.assertTrue(box.run('look', {})[1])     # a brain of the last world
 
+    def listen(self):
+        made = []
+        self.m._make_ears = lambda cfg: made.append(FakeEars(cfg)) or made[-1]
+        self.m.listen()
+        return made[-1]
+
+    def test_listen(self):
+        e = self.listen()
+        self.assertEqual(e.cfg['stt_model'], 'latest_long')
+        self.assertEqual(self.m.hearing, 'listening')
+        e.heard('status', 'listening')
+        self.m.tick(0.03)
+        self.assertEqual(self.body.mind.mode, 'listen')
+        self.assertEqual(self.shown[-1], '(listening)')
+        self.m.listen()                             # again: that's all
+        self.assertTrue(e.stopped)
+        e.heard('status', 'transcribing')
+        self.m.tick(0.03)
+        self.assertEqual(self.body.mind.mode, 'think')
+        self.m.listen()                             # too late to stop
+        e.heard('text', 'Hello there.')
+        self.m.tick(0.03)
+        self.assertEqual(self.m.brain.got, ['Hello there.'])
+        self.assertIsNone(self.m.hearing)
+        self.assertIsNot(self.listen(), e)          # and again
+
+    def test_listening_stops_him(self):
+        self.m('a')
+        self.m.brain.emit('say', 'one [Glad] two [Happy] three')
+        self.run_until(lambda: 'one' in self.shown)
+        self.listen()
+        for _ in range(100):
+            self.m.tick(0.05)
+        self.assertNotIn('three', self.shown)
+
+    def test_stopped_while_listening(self):
+        e = self.listen()
+        self.m('typed instead')
+        self.assertTrue(e.cancelled)
+        self.assertIsNone(self.m.hearing)
+        e.heard('text', 'late')
+        self.m.tick(0.03)
+        self.assertEqual(self.m.brain.got, ['typed instead'])
+
+    def test_heard_nothing(self):
+        e = self.listen()
+        e.heard('text', '')
+        self.m.tick(0.03)
+        self.assertIn("didn't hear", self.shown[-1])
+        self.assertEqual(self.m.brain.got, [])
+        e = self.listen()
+        e.heard('error', 'There is no microphone.')
+        self.m.tick(0.03)
+        self.assertEqual(self.shown[-1], 'There is no microphone.')
+        self.assertIsNone(self.m.hearing)
+
+    def test_answer_by_voice(self):
+        got = []
+        self.m('do it')
+        t = threading.Thread(target=lambda: got.append(self.m.brain.box.ask('Wipe the disk?')))
+        t.start()
+        self.run_until(lambda: any('Yes or no?' in s for s in self.shown))
+        shown = len(self.shown)
+        e = self.listen()
+        e.heard('status', 'listening')
+        self.m.tick(0.03)
+        self.assertEqual(self.shown[shown:], [])    # the question stays
+        e.heard('text', 'Yes.')
+        self.run_until(lambda: got)
+        t.join(5)
+        self.assertEqual(got, [True])
+        self.assertEqual(self.m.brain.got, ['do it'])
+
+    def test_mic_button(self):
+        from marcus_ai import popout
+        self.m.box = box = popout.Popout(start=False)
+        e = self.listen()
+        self.m.tick(0.03)
+        self.assertEqual(box.mic, 'listening')
+        e.heard('status', 'transcribing')
+        self.m.tick(0.03)
+        e.heard('text', '')
+        self.m.tick(0.03)
+        mics = []
+        while not box._todo.empty():
+            item = box._todo.get()
+            if item[0] == 'mic':
+                mics.append(item[1])
+        self.assertEqual(mics, ['listening', 'transcribing', None])
+
 
 class Boxes(unittest.TestCase):
 
@@ -615,6 +914,17 @@ class Boxes(unittest.TestCase):
         log.status = '\n'.join(f'line {i}' for i in range(40)) + '\n\nYes or no?'
         self.assertEqual(len(log.lines()), 42)
         self.assertEqual(log.lines()[0], 'line 0')
+
+    def test_buttons(self):
+        # Field, Mic and Pop side by side, half a margin apart and from the edges
+        c = chatbox
+        pop, mic = c.button_centers()
+        self.assertAlmostEqual(pop + c.BUTTON / 2 + c.MARGIN / 2, c.WIDTH / 2)
+        self.assertAlmostEqual(pop - mic, c.BUTTON + c.MARGIN / 2)
+        field_right = -c.WIDTH / 2 + c.MARGIN / 2 + c.FIELD_WIDTH
+        self.assertAlmostEqual(mic - c.BUTTON / 2 - c.MARGIN / 2, field_right)
+        self.assertLessEqual(len(c.MIC_TEXT) * c.CHAR, c.BUTTON)
+        self.assertGreater(c.TYPED_COLS, 30)
 
     def test_rows(self):
         log = chatbox.Log(rows=16)
@@ -652,6 +962,13 @@ class Popouts(unittest.TestCase):
         box._sent.put('two')
         self.assertEqual(box.sent(), ['one', 'two'])
         self.assertEqual(box.sent(), [])
+        self.assertFalse(box.pressed_mic())
+        box._mic.put(True)
+        box._mic.put(True)
+        self.assertTrue(box.pressed_mic())
+        self.assertFalse(box.pressed_mic())
+        box.hearing('listening')
+        self.assertEqual((box.mic, box._todo.get()), ('listening', ('mic', 'listening')))
         box.close()
         self.assertTrue(box.closed)
 

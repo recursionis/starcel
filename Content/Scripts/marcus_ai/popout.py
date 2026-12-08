@@ -6,6 +6,8 @@ popout.py - the conversation in a window of its own (tkinter)
     for text in box.sent(): ...     what was typed (Enter), on Unreal's thread
     box.closed                      the user closed the window
     box.listening                   the line to type into has the keyboard
+    box.pressed_mic()               was the microphone button (or F2) pressed since?
+    box.hearing(state)              shows marcus.hearing on that button
     box.close()
 
 Tk runs on a thread of its own and is only touched there; Unreal's thread
@@ -16,7 +18,8 @@ It wears the Starcel logo, from the PNGs in marcus_ai/logo (they ship with
 the scripts and need no Pillow; `python -m marcus_ai.popout` makes them again
 from Images/branding/logonobackground.png, which does). Your words are in
 bubbles on the right, his in a serif without one, a rounded card to type into
-(Enter sends, Shift+Enter is a new line), Yes and No buttons when he asks to
+(Enter sends, Shift+Enter is a new line) with a microphone button beside it
+(F2 too: speak, and it sends what you said), Yes and No buttons when he asks to
 be allowed something. Drag over words to select them (double-click: a word,
 triple-click: the message), Ctrl+C or a right click copies.
 """
@@ -179,9 +182,12 @@ class Popout:
         self.log = log or Log()
         self.closed = False
         self.listening = False
+        self.mic = None                 # what hearing() was last told
         self._near = near
-        self._todo = queue.Queue()      # to Tk: ('show', entries, status), ('focus',), ('quit',)
+        self._todo = queue.Queue()      # to Tk: ('show', entries, status), ('mic', state),
+        #                                 ('focus',), ('quit',)
         self._sent = queue.Queue()      # from Tk: typed text
+        self._mic = queue.Queue()       # from Tk: presses of the microphone button
         self._ready = threading.Event()
         self.error = None
         self.warning = None             # for Unreal's log: something is missing
@@ -214,6 +220,17 @@ class Popout:
         while not self._sent.empty():
             out.append(self._sent.get())
         return out
+
+    def pressed_mic(self):
+        """Was the microphone button pressed since last asked?"""
+        pressed = False
+        while not self._mic.empty():
+            pressed = self._mic.get() or pressed
+        return pressed
+
+    def hearing(self, state):
+        self.mic = state
+        self._todo.put(('mic', state))
 
     def close(self):
         self.closed = True
@@ -262,6 +279,7 @@ class Popout:
         from tkinter import font as tkfont
         from tkinter import ttk
         root = self.root = tk.Tk()
+        self._mic_state = None          # what the microphone button shows
         self._k = max(1.0, float(root.tk.call('tk', 'scaling')) / (96 / 72))
         p = self.p
         families = set(tkfont.families(root))
@@ -318,6 +336,10 @@ class Popout:
         self.inp.tag_bind('send', '<Button-1>', self._send)
         self.inp.tag_bind('send', '<Enter>', lambda e: self.inp.configure(cursor='hand2'))
         self.inp.tag_bind('send', '<Leave>', lambda e: self.inp.configure(cursor='xterm'))
+        self.inp.tag_bind('mic', '<Button-1>', lambda e: self._mic.put(True))
+        self.inp.tag_bind('mic', '<Enter>', lambda e: self.inp.configure(cursor='hand2'))
+        self.inp.tag_bind('mic', '<Leave>', lambda e: self.inp.configure(cursor='xterm'))
+        root.bind_all('<F2>', lambda e: self._mic.put(True))
         self.entry.bind('<Return>', self._send)
         self.entry.bind('<Shift-Return>', lambda e: None)      # a new line
         self.entry.bind('<KeyRelease>', lambda e: self._typed())
@@ -459,7 +481,7 @@ class Popout:
         rounded(c, x1, y1 + p(2), x2, y2 + p(2), p(18), fill=SHADOW, outline='', tags='card')
         rounded(c, x1, y1, x2, y2, p(18), fill=CARD, outline=RULE, width=1, tags='card')
         c.coords(self._entry_at, x1 + pad + p(2), y1 + (card_h - text_h) / 2)
-        c.itemconfigure(self._entry_at, width=max(10, x2 - x1 - 2 * pad - button - p(8)),
+        c.itemconfigure(self._entry_at, width=max(10, x2 - x1 - 2 * pad - 2 * button - p(14)),
                         height=text_h)
         ready = bool(self.entry.get('1.0', 'end-1c').strip())
         bx2, by2 = x2 - p(9), y2 - p(9)
@@ -467,6 +489,33 @@ class Popout:
                 fill=ACCENT if ready else ACCENT_OFF, tags=('card', 'send'))
         c.create_text(bx2 - button / 2, by2 - button / 2, text='↑', fill='white',
                       font=(self.f_user[0], 14, 'bold'), tags=('card', 'send'))
+        self._draw_mic(bx2 - button - p(6), by2, button)
+
+    def _draw_mic(self, x2, y2, size):
+        """The microphone button, its bottom right at (x2, y2): a microphone,
+        a square to stop while it listens, dots while Google writes it down."""
+        c, p, state = self.inp, self.p, self._mic_state
+        tags = ('card', 'mic')
+        idle = state is None
+        ink = DIM if idle else 'white'
+        rounded(c, x2 - size, y2 - size, x2, y2, p(10), outline=RULE if idle else '',
+                fill=CARD if idle else ACCENT_OFF if state == 'transcribing' else ERROR,
+                tags=tags)
+        x, y = x2 - size / 2, y2 - size / 2
+        if state == 'transcribing':
+            c.create_text(x, y, text='…', fill=ink, font=(self.f_user[0], 12, 'bold'), tags=tags)
+        elif not idle:
+            rounded(c, x - p(5), y - p(5), x + p(5), y + p(5), p(2), fill=ink, outline='',
+                    tags=tags)
+        else:
+            w = max(1, p(2))
+            rounded(c, x - p(4), y - p(9), x + p(4), y + p(2), p(4), fill=ink, outline='',
+                    tags=tags)
+            c.create_arc(x - p(7), y - p(5), x + p(7), y + p(5), start=180, extent=180,
+                         style='arc', outline=ink, width=w, tags=tags)
+            c.create_line(x, y + p(5), x, y + p(9), fill=ink, width=w, tags=tags)
+            c.create_line(x - p(4), y + p(9), x + p(4), y + p(9), fill=ink, width=w,
+                          capstyle='round', tags=tags)
 
     def _send(self, event=None):
         text = self.entry.get('1.0', 'end-1c').strip()
@@ -609,6 +658,10 @@ class Popout:
                 return
             if item[0] == 'show':
                 show = item[1:]
+            elif item[0] == 'mic':
+                if item[1] != self._mic_state:
+                    self._mic_state = item[1]
+                    self._draw_input()
             elif item[0] == 'focus':
                 self.root.deiconify()
                 self.root.lift()

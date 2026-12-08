@@ -69,6 +69,39 @@ def cli_names():
     return _CLI_NAMES
 
 
+_TOOL_NAMES = None
+
+
+def tool_names():
+    """{name: function} defined in ue_spawn and unreal_engine_tools (spawn,
+    spawn_table_actor, find_actor, get_world...), so cell code can call them
+    without importing. Only their own functions/classes, not the modules they
+    import (os, np...)."""
+    global _TOOL_NAMES
+    if _TOOL_NAMES is None:
+        import inspect
+        names = {}
+        for mod_name in ('unreal_engine_tools', 'ue_spawn'):   # ue_spawn wins
+            try:
+                mod = __import__(mod_name)
+            except Exception as e:
+                ue.log_warning(f'{mod_name} not available to cells: {e}')
+                continue
+            for name, value in list(vars(mod).items()):
+                # UE objects (enums, UClasses) raise a plain Exception on an
+                # unknown attribute, so only look at real functions/classes
+                try:
+                    if (not name.startswith('_')
+                            and (inspect.isfunction(value)
+                                 or inspect.isclass(value))
+                            and value.__module__ == mod_name):
+                        names[name] = value
+                except Exception:
+                    pass
+        _TOOL_NAMES = names     # only once complete, so a failure retries
+    return _TOOL_NAMES
+
+
 def cli_result(code, result, printed=False):
     """What a cell shows for a cli value: a command's output (its errors if
     it printed nothing else), and the text itself for a bare command name,
@@ -201,8 +234,12 @@ class PyActorText3DExecutor:
         self.table_renderer = None
         self.before = None      # CellState before / after the last formula run
         self.after = None
-        # Text3D under the cell showing print output / value / error
+        # Text3D under the cell showing print output / value / error. A
+        # Ctrl+Enter error is shown in a Text3D executor instead: then
+        # _output_parent is its BP_PyActorEmpty host (_output_actor its text).
         self._output_actor = None
+        self._output_parent = None
+        self._trigger = None
 
         # Force tick on regardless of BP defaults — without this the Win32
         # poll never runs and Ctrl+Enter / Shift+Enter silently do nothing.
@@ -368,6 +405,7 @@ class PyActorText3DExecutor:
             ue.log_warning(f'PyActorText3DExecutor: newline insert failed: {e}')
 
     def _run_code(self, trigger='?'):
+        self._trigger = trigger     # _show_output: Ctrl+Enter errors -> executor
         try:
             t3d = self._text3d_actor.get_actor_component(self.TEXT_COMPONENT_NAME)
         except Exception as e:
@@ -412,6 +450,10 @@ class PyActorText3DExecutor:
         # Shell commands (ls(), git.status()) and named tables, unless a
         # cell has defined something with the same name
         for name, value in cli_names().items():
+            env.setdefault(name, value)
+        # spawn(), find_actor(), get_world()... from ue_spawn and
+        # unreal_engine_tools, again unless a cell defined the name
+        for name, value in tool_names().items():
             env.setdefault(name, value)
         env.update(registered_tables())
         env.update({
@@ -488,44 +530,65 @@ class PyActorText3DExecutor:
         if not text:
             self._remove_output()
             return
+        # An error from Ctrl+Enter becomes an editable, runnable executor
+        as_executor = error is not None and self._trigger == 'Ctrl+Enter'
         try:
-            self._place_output(text, cell_settings.output_scale)
+            self._place_output(text, cell_settings.output_scale, as_executor)
         except Exception as e:
             ue.log_warning(f'PyActorText3DExecutor: output display failed: {e}')
 
     def _remove_output(self):
-        if self._output_actor is not None:
-            try:
-                self._output_actor.actor_destroy()
-            except Exception:
-                pass
-            self._output_actor = None
+        for a in (self._output_actor, self._output_parent):
+            if a is not None:
+                try:
+                    a.actor_destroy()
+                except Exception:
+                    pass
+        self._output_actor = self._output_parent = None
 
-    def _place_output(self, text, scale):
+    def _place_output(self, text, scale, as_executor=False):
         from unreal_engine import FVector
         from unreal_engine.classes import KismetMathLibrary
         cell = self._text3d_actor
         rot = cell.get_actor_rotation()
         s = cell.get_actor_scale()
+        # Switching between a plain output line and an error executor
+        if (self._output_parent is not None) != as_executor:
+            self._remove_output()
         out = self._output_actor
         if out is None:
-            from ue_spawn import spawn_text3d
-            out = spawn_text3d(text, location=cell.get_actor_location(),
-                               rotation=rot,
-                               generate_overlap_events=False,
-                               enable_collision=False)
-            if out is None:
-                return
-            try:
-                out.SetActorEnableCollision(False)
-            except Exception:
-                pass
+            if as_executor:
+                from ue_spawn import spawn_text3d_executor
+                parent = spawn_text3d_executor(
+                    text, location=cell.get_actor_location(), rotation=rot,
+                    name='ErrorExecutor')
+                out = getattr(parent, 'text3d_actor', None) \
+                    if parent is not None else None
+                if out is None:
+                    if parent is not None:
+                        parent.actor_destroy()
+                    return
+                self._output_parent = parent
+            else:
+                from ue_spawn import spawn_text3d
+                out = spawn_text3d(text, location=cell.get_actor_location(),
+                                   rotation=rot,
+                                   generate_overlap_events=False,
+                                   enable_collision=False)
+                if out is None:
+                    return
+                try:
+                    out.SetActorEnableCollision(False)
+                except Exception:
+                    pass
             self._output_actor = out
         else:
             out.get_actor_component(self.TEXT_COMPONENT_NAME).Text = text
-            out.set_actor_rotation(rot)
-        out.SetActorScale3D(FVector(s.x * scale, s.y * scale, s.z * scale))
-        out.set_actor_location(cell.get_actor_location())
+        # An executor's text is attached to its host: move the host
+        mover = self._output_parent or out
+        mover.set_actor_rotation(rot)
+        mover.SetActorScale3D(FVector(s.x * scale, s.y * scale, s.z * scale))
+        mover.set_actor_location(cell.get_actor_location())
         up = KismetMathLibrary.GetUpVector(rot)
 
         def below(_dt):
@@ -538,7 +601,7 @@ class PyActorText3DExecutor:
                 oo, oe = out.GetActorBounds()
                 gap = 10.0 * s.z
                 drop = (oo.z + oe.z) - (co.z - ce.z) + gap
-                out.set_actor_location(out.get_actor_location() - up * drop)
+                mover.set_actor_location(mover.get_actor_location() - up * drop)
             except Exception as e:
                 ue.log_warning(f'PyActorText3DExecutor: output placement: {e}')
             return False

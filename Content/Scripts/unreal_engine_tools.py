@@ -1166,7 +1166,7 @@ def change_background(background="white", path="file://"):
         _wt_call("DisableWindowTransparency")
 
     # TODO: Add transparency and green screen defaults https://github.com/historia-Inc/WindowTransparency https://www.fab.com/listings/a967c271-f440-4bc2-93f8-3699122f0f7b https://forums.unrealengine.com/t/transparent-window/123446
-    modes = ["white", "black", "white_no_bloom", "white_less_emissive", "stars", "sky", "sky_no_time", "custom_material", "image", "video", "transparent"]
+    modes = ["white", "black", "white_no_bloom", "white_less_emissive", "white_unlit", "stars", "sky", "sky_no_time", "custom_material", "image", "video", "transparent"]
     ue.log(f"Background set to {background}")
     if background in modes:
         if background == "white":
@@ -1202,6 +1202,12 @@ def change_background(background="white", path="file://"):
             pp_novignette.set_property("bEnabled", True)
         elif background == "white_less_emissive":
             mat = ue.load_object(MaterialInterface, "/Game/Materials/M_SkyBoxWhiteNoEmissive")
+            find_component(sky_white, "").set_material(0, mat)
+            sky_sun_time.ManuallySetSunPosition = True
+            sky_sun_time.SetActorHiddenInGame(False)
+            sky_white.SetActorHiddenInGame(False)
+        elif background == "white_unlit":
+            mat = ue.load_object(MaterialInterface, "/Game/Materials/M_WhiteUnlit")
             find_component(sky_white, "").set_material(0, mat)
             sky_sun_time.ManuallySetSunPosition = True
             sky_sun_time.SetActorHiddenInGame(False)
@@ -1291,7 +1297,7 @@ def change_background(background="white", path="file://"):
 
 # Background swapping
 # Define the list of background types
-backgrounds = ["white", "black", "white_no_bloom", "white_no_emissive", "stars", "sky", "transparent", "custom_material", r"C:\Users\nicho\Documents\Unreal Projects\Starcel9\Images\duck.hdr"]
+backgrounds = ["white", "black", "white_no_bloom", "white_less_emissive", "stars", "sky", "transparent", "custom_material", r"C:\Users\nicho\Documents\Unreal Projects\Starcel9\Images\duck.hdr"]
 global current_bg_index
 current_bg_index = 0
 

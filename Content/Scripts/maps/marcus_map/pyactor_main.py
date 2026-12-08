@@ -27,7 +27,10 @@ Usage:
     window of its own (marcus_ai/popout.py) and Marcus takes the whole
     720x1280; closing that window, or its Pop back in, brings the box back.
     Which it was is kept too.
-    G  gizmo     =  Python executor     T  transparent window
+    The Mic button beside it (or F2, typing or not) listens instead: speak,
+    and what you said is sent when you pause (marcus_ai/ears.py, Google
+    Cloud Speech-to-Text); press it again to send sooner.
+    G  gizmo     =  Python executor     T  transparent window     F2  speak
 """
 
 import math
@@ -139,6 +142,7 @@ class Main:
         self.input.bind_press('=', self._unless_typing(self._spawn_executor))
         self.input.bind_press('T', self._unless_typing(
             lambda: self.set_transparent(not self.transparent)))
+        self.input.bind_press('F2', self._listen_key)
         self.input.bind_press('MouseScrollUp', lambda *a: self._scroll(-1))
         self.input.bind_press('MouseScrollDown', lambda *a: self._scroll(1))
         self.input.show_cursor(True)
@@ -153,6 +157,14 @@ class Main:
             if in_game() and not PyActorGlobalClick.is_any_focused():
                 fn()
         return wrapped
+
+    @staticmethod
+    def _listen_key(*args):
+        """F2: speak to Marcus. Also while typing (it types nothing), but not
+        when pressed in another program (keys are read wherever they are)."""
+        from marcus_ai.chat import in_game, marcus
+        if in_game():
+            marcus.listen()
 
     @staticmethod
     def _spawn_executor():
@@ -249,6 +261,8 @@ class Main:
             self.popout.warning = None
         for text in self.popout.sent():
             self.marcus(text)
+        if self.popout.pressed_mic():
+            self.marcus.listen()
         if self.popout.closed:
             self.pop_in()
 
@@ -372,16 +386,20 @@ class Main:
             self._save_layout()
 
     def _drag_grip(self):
-        """Dragging the grip under the box sets its height; its Pop button pops it out."""
+        """Dragging the grip under the box sets its height; its Pop button pops
+        it out, its Mic button listens."""
         from click_helpers import cursor_hit_actor, is_mouse_down
         from gizmo_edit_mode import GizmoEditMode
         pc = self.uobject.get_player_controller()
         down = is_mouse_down(pc)
         pressed, self._mouse_was_down = down and not self._mouse_was_down, down
-        if (pressed and getattr(GizmoEditMode, 'active', None) is None
-                and cursor_hit_actor(self.box.button, pc) == self.box.button):
-            self.pop_out()
-            return
+        if pressed and getattr(GizmoEditMode, 'active', None) is None:
+            if cursor_hit_actor(self.box.button, pc) == self.box.button:
+                self.pop_out()
+                return
+            if cursor_hit_actor(self.box.mic_button, pc) == self.box.mic_button:
+                self.marcus.listen()
+                return
         if pressed and cursor_hit_actor(self.box.grip, pc) == self.box.grip:
             self._drag = True
         if self._drag:

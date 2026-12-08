@@ -302,7 +302,8 @@ class AdaptiveSubdivider:
     def subdivide_explicit_2d(self,
                                fn: ScalarFn1,
                                x0: float, x1: float,
-                               n: int = 128) -> List[CurveSegment]:
+                               n: int = 128,
+                               refine: bool = True) -> List[CurveSegment]:
         """
         Returns a list of CurveSegments (one per continuous branch).
 
@@ -310,6 +311,10 @@ class AdaptiveSubdivider:
         • Discontinuity heuristic breaks segments at poles/jumps.
         • Curvature-angle error metric drives refinement.
         • Deep-zoom catastrophic-cancellation guard (shifted-origin eval).
+
+        refine=False keeps only the n even samples. Use it for chaotic
+        curves: refinement goes to full depth on every wiggle, so 18 nested
+        sin(x·sin(x·…)) curves would need ~2.7 million points.
         """
         x_span = max(abs(x1 - x0), 1e-300)
         x_ctr = (x0 + x1) * 0.5
@@ -377,7 +382,8 @@ class AdaptiveSubdivider:
             if not current:
                 current.append(CurvePoint(wx_a, ya))
 
-            _refine(xa, ya, xb, yb, 0)
+            if refine:
+                _refine(xa, ya, xb, yb, 0)
 
             wx_b = (xb + x_ctr) if deep_zoom else xb
             current.append(CurvePoint(wx_b, yb))
@@ -581,32 +587,70 @@ class SurfaceSampler:
                    fx, fy, fz,
                    u_range: Vec2 = (0.0, 1.0),
                    v_range: Vec2 = (0.0, 1.0)) -> MeshData:
+        """
+        Each of fx, fy, fz is first called once on the whole (N, N) grid of
+        u, v arrays; one that can't take arrays is called point by point.
+        Points where any of them is NaN or inf are left out: the surface
+        has a hole there (and is no longer a full grid).
+        """
         N = self.res
         us = np.linspace(u_range[0], u_range[1], N)
         vs = np.linspace(v_range[0], v_range[1], N)
-        verts, uvs = [], []
+        UU, VV = np.meshgrid(us, vs, indexing='ij')     # vertex i*N + j
         bad = 0
-        for u in us:
-            for v in vs:
-                try:
-                    x = float(fx(u, v))
-                    y = float(fy(u, v))
-                    z = float(fz(u, v))
-                except Exception:
-                    x = y = z = 0.0
-                    bad += 1
-                verts.append([x, y, z])
-                uvs.append([(u-u_range[0])/(u_range[1]-u_range[0]+1e-12),
-                             (v-v_range[0])/(v_range[1]-v_range[0]+1e-12)])
+        cols = []
+        for f in (fx, fy, fz):
+            col = None
+            try:
+                with np.errstate(all='ignore'):
+                    col = np.broadcast_to(np.asarray(f(UU, VV), dtype=float),
+                                          (N, N)).ravel()
+            except Exception:
+                pass
+            if col is None:
+                col = np.empty(N * N)
+                for n, (u, v) in enumerate(zip(UU.ravel().tolist(),
+                                               VV.ravel().tolist())):
+                    try:
+                        col[n] = float(f(u, v))
+                    except Exception:
+                        col[n] = 0.0
+                        bad += 1
+            cols.append(col)
 
-        verts_arr = np.array(verts)
-        uvs_arr = np.array(uvs)
-        normals = self._normals_grid(verts_arr, N, N)
+        verts_arr = np.stack(cols, axis=1)
+        uvs_arr = np.stack([(UU.ravel() - u_range[0]) / (u_range[1] - u_range[0] + 1e-12),
+                            (VV.ravel() - v_range[0]) / (v_range[1] - v_range[0] + 1e-12)],
+                           axis=1)
         tris = self._grid_tris(N, N)
+        hole = ~np.isfinite(verts_arr).all(axis=1)
+        grid = (N, N)
+        with np.errstate(invalid='ignore'):
+            normals = self._normals_grid(verts_arr, N, N)   # NaN next to holes
+        if hole.any():
+            # Drop the triangles that touch a hole and the vertices left over
+            verts_arr[hole] = 0.0
+            tris = tris[~hole[tris].any(axis=1)]
+            keep = np.zeros(N * N, bool)
+            keep[tris.ravel()] = True
+            index = np.cumsum(keep) - 1
+            verts_arr, uvs_arr = verts_arr[keep], uvs_arr[keep]
+            normals, tris, grid = normals[keep], index[tris], None
+            edge = ~np.isfinite(normals).all(axis=1)
+            if edge.any():
+                # From the triangles around them, turned the way the grid's are
+                a, b, c = (verts_arr[tris[:, k]] for k in range(3))
+                face = np.cross(c - a, b - a)
+                acc = np.zeros_like(verts_arr)
+                for k in range(3):
+                    np.add.at(acc, tris[:, k], face)
+                acc /= np.linalg.norm(acc, axis=1, keepdims=True) + 1e-12
+                normals[edge] = acc[edge]
 
-        _dbg(f"parametric surface {N}×{N}, {bad} eval errors", self.debug)
-        _adbg(f"parametric: {len(verts)} verts, {len(tris)} tris", self.adv)
-        return MeshData(verts_arr, tris, normals, uvs_arr, grid=(N, N))
+        _dbg(f"parametric surface {N}×{N}, {bad} eval errors, "
+             f"{int(hole.sum())} points left out", self.debug)
+        _adbg(f"parametric: {len(verts_arr)} verts, {len(tris)} tris", self.adv)
+        return MeshData(verts_arr, tris, normals, uvs_arr, grid=grid)
 
     # Helpers
 

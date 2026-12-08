@@ -6,8 +6,8 @@ Both files are in Saved/Marcus, which git ignores:
     config.json   yours to edit; made with empty keys on first use
     history.json  the conversation, written by brain.py
 
-The environment variables GEMINI_API_KEY and TIKTOK_SESSION_ID win over
-config.json.
+The environment variables GEMINI_API_KEY, TIKTOK_SESSION_ID and
+GOOGLE_STT_API_KEY win over config.json.
 """
 
 import json
@@ -27,6 +27,12 @@ DEFAULTS = {
     'voice': 'en_male_narration',
     'volume': 1.0,
     'speak': True,
+    # Hearing (ears.py): Google Cloud Speech-to-Text
+    'google_stt_api_key': '',       # '' uses gemini_api_key, if its project allows it
+    'stt_language': 'en-US',
+    'stt_model': 'latest_long',
+    'stt_pause': 1.2,               # seconds of quiet after you speak that end it
+    'stt_microphone': '',           # part of a microphone's name; '' for Windows' own
 }
 
 
@@ -60,7 +66,8 @@ def load():
     except (TypeError, ValueError) as e:
         raise ValueError(f'{path("config.json")} is not valid JSON: {e}')
     for key, var in (('gemini_api_key', 'GEMINI_API_KEY'),
-                     ('tiktok_session_id', 'TIKTOK_SESSION_ID')):
+                     ('tiktok_session_id', 'TIKTOK_SESSION_ID'),
+                     ('google_stt_api_key', 'GOOGLE_STT_API_KEY')):
         cfg[key] = (os.environ.get(var) or cfg.get(key) or '').strip()
     return cfg
 

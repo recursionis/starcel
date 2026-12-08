@@ -12,6 +12,8 @@ Unreal draws everything; manim only says what there is and how it moves.
     filled rectangle, circle  cube, cylinder (both flat)
     glyphs of Text and Tex    solid 3D characters, as spawn_latex makes
     other fills, surfaces     mesh (Part, see geometry), vertex coloured
+    PowerRings                one mesh, bent by its material (see rings.py)
+    FrozenMesh                one mesh, written once, then only moved (frozen.py)
 
 Coordinates in a row are Unreal's, 100 UU per manim unit, relative to the
 actor all of them are attached to.
@@ -19,6 +21,9 @@ actor all of them are attached to.
     solids   location 3, rotation 3 (roll pitch yaw), scale 3, linear RGBA 4
     text     the same, then the character code
     spline   start, its tangent, end, its tangent, up (3 each), radii 2, RGBA 4
+    rings    location, rotation, scale as solids, RING_PARAMS 11, mesh number
+    frozen   location, rotation, scale as solids, opacity, glow, mesh number,
+             then its bounding box (lowest corner 3, highest 3)
 """
 
 from __future__ import annotations
@@ -34,8 +39,16 @@ from ue_math.plot_components import fit_spline
 from ue_math.ue_math_color import srgb_to_linear
 
 SOLIDS = ('cylinder', 'sphere', 'cone', 'cube')
-COLUMNS = dict(cylinder=13, sphere=13, cone=13, cube=13, text=14, spline=21)
+# M_ManimRings's scalar parameters, in the order of a rings row (see rings.py).
+# HalfWidth and X0 ... Y1, the box it is cut to (from the rings' centre), are
+# manim units; Radius and Limit units of the plane.
+RING_PARAMS = ('N', 'Unit', 'Rings', 'Radius', 'Scale', 'Shift', 'Turn', 'Limit',
+               'HalfWidth', 'Opacity', 'X0', 'Y0', 'X1', 'Y1', 'HueOffset',
+               'HuePerUnit', 'Saturation', 'Lightness')
+COLUMNS = dict(cylinder=13, sphere=13, cone=13, cube=13, text=14, spline=21,
+               rings=9 + len(RING_PARAMS) + 1, frozen=18)
 KINDS = tuple(COLUMNS)
+NO_BOX = 1e5                # manim units: as good as not cut off
 
 UNIT = 100.0                # UU per manim unit, before the scene is scaled
 THIN = 0.02                 # thickness of flat things, manim units
@@ -239,6 +252,60 @@ def dots(mob, box, dz) -> List[Tuple[str, np.ndarray]]:
             for i in np.flatnonzero(ok)]
 
 
+def ring_field(mob, box, dz, cache: geo.PartCache) -> List[Tuple[str, np.ndarray]]:
+    """One row for all the rings of a PowerRings. Its mesh goes to
+    cache.new_rings the first time, for the recorder to write. Rings are as
+    thick as in manim: thickened like other lines (STROKE_SCALE) they would
+    fill the gaps between them."""
+    from ue_math.manim_render.rings import colors, ring_mesh, ring_radii
+    half = float(np.max(mob.data['stroke_width'])) * geo.STROKE_UNIT / 2
+    opacity = np.rint(float(np.max(mob.data['stroke_rgba'][:, 3])) * 64) / 64
+    if half <= 0 or opacity <= 0 or not len(mob.get_points()):
+        return []
+    look = (*mob.hue, mob.saturation, mob.lightness)
+    key = geo._digest('rings', mob.rings, mob.radius, mob.unit, mob.samples, half, look)
+    if key not in cache.rings:
+        cache.rings[key] = len(cache.rings)
+        cache.new_rings.append((cache.rings[key], ring_mesh(
+            mob.rings, mob.radius, mob.unit, mob.samples, half,
+            colors(ring_radii(mob.rings, mob.radius), *look))))
+    c = mob.center
+    lo, hi = (np.full(2, -NO_BOX), np.full(2, NO_BOX)) if box is None else (
+        np.maximum(box[0] - c[:2], -NO_BOX), np.minimum(box[1] - c[:2], NO_BOX))
+    params = (mob.n, mob.unit, mob.rings, mob.radius, mob.scale, mob.shift, mob.turn,
+              mob.limit, half, opacity, lo[0], lo[1], hi[0], hi[1], *look)
+    return [('rings', np.concatenate([ue(c + (0, 0, dz)), (0, 0, 0), (1, 1, 1),
+                                      params, [cache.rings[key]]]))]
+
+
+MIN_SCALE = 1e-4            # an actor squashed flat, but not to nothing
+
+
+def frozen_field(mob, cache: geo.PartCache, warn) -> List[Tuple[str, np.ndarray]]:
+    """One row for a FrozenMesh. Its mesh goes to cache.new_frozen the first
+    time, for the recorder to write. The glTF's vertices are manim's, which
+    glTFRuntime makes TO_UE @ v * UNIT: so the actor's rotation and scale
+    are TO_UE M TO_UE^T, and its location ue(t), where M v + t is where the
+    mesh is now."""
+    from ue_math.manim_render.frozen import rotation_and_scale
+    opacity = mob.alpha()
+    if opacity <= 0 or not len(mob.tris):
+        return []
+    if mob.key not in cache.frozen:
+        cache.frozen[mob.key] = len(cache.frozen)
+        cache.new_frozen.append((cache.frozen[mob.key], mob.as_part()))
+    M, t = mob.placement()
+    R, s = rotation_and_scale(TO_UE @ M @ TO_UE.T, warn)
+    s = np.where(np.abs(s) < MIN_SCALE, np.where(s < 0, -MIN_SCALE, MIN_SCALE), s)
+    lo, hi = mob.box
+    corners = np.array([[x, y, z] for x in (lo[0], hi[0]) for y in (lo[1], hi[1])
+                        for z in (lo[2], hi[2])])
+    box = ue(corners @ M.T + t)
+    return [('frozen', np.concatenate([ue(t), matrix_rotator(R), s,
+                                       [opacity, mob.glow, cache.frozen[mob.key]],
+                                       box.min(axis=0), box.max(axis=0)]))]
+
+
 # A FRAME
 
 def frame_actors(mobjects, camera_frame, cache: geo.PartCache, warn):
@@ -246,6 +313,8 @@ def frame_actors(mobjects, camera_frame, cache: geo.PartCache, warn):
     from manimlib.mobject.types.point_cloud_mobject import PMobject
     from manimlib.mobject.types.surface import Surface
     from manimlib.mobject.types.vectorized_mobject import VMobject
+    from ue_math.manim_render.frozen import FrozenMesh
+    from ue_math.manim_render.rings import PowerRings
 
     world_box = geo.frame_box(camera_frame)
     w, h = camera_frame.frame_shape
@@ -259,20 +328,27 @@ def frame_actors(mobjects, camera_frame, cache: geo.PartCache, warn):
         if (id(mob), kind) in seen:
             continue
         seen.add((id(mob), kind))
-        pts = np.asarray(mob.get_points(), float)
-        hud, flat = geo._is_hud(mob), geo.is_flat(pts)
+        # a FrozenMesh is placed by its anchors alone: its (many) points
+        # needn't be looked at every frame
+        frozen = isinstance(mob, FrozenMesh)
+        pts = None if frozen else np.asarray(mob.get_points(), float)
+        hud, flat = geo._is_hud(mob), not frozen and geo.is_flat(pts)
         box = hud_box if hud else world_box if flat else None
         dz = i * step if flat and (hud or world_box is not None) else 0.0
         name = type(mob).__name__
         try:
-            if isinstance(mob, VMobject) and kind == 'fill' and getattr(mob, 'latex_em', 0):
+            if isinstance(mob, PowerRings):
+                found = ring_field(mob, box, dz, cache) if kind == 'stroke' else []
+            elif isinstance(mob, FrozenMesh):
+                found = frozen_field(mob, cache, warn)
+            elif isinstance(mob, VMobject) and kind == 'fill' and getattr(mob, 'latex_em', 0):
                 # a glyph of Tex or Text: a solid character, as spawn_latex draws it
                 em = mob.latex_em * geo.glyph_size(pts)
                 key = geo._digest('latex', pts, hud, dz, mob.data['fill_rgba'])
                 parts += cache.get(key, lambda: _keyed(
                     [p.shifted(dz) for p in geo.latex_parts(mob, em)], key, hud))
                 continue
-            if isinstance(mob, VMobject):
+            elif isinstance(mob, VMobject):
                 data = ([mob.data['fill_rgba']] if kind == 'fill' else
                         [mob.data['stroke_rgba'], mob.data['stroke_width']])
                 key = geo._digest(kind, name, pts, box is None, hud, dz, *data)

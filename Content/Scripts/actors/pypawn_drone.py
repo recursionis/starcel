@@ -1,4 +1,5 @@
 import os
+import sys
 import unreal_engine as ue
 from unreal_engine.classes import KismetMathLibrary
 from unreal_engine import FVector, FRotator, FQuat, FTransform
@@ -454,6 +455,8 @@ class PyPawnDrone:
         import plot_scroll
         if plot_scroll.table_wheel(+1):     # selecting a table's layers
             return
+        if self._browser_wheel(+1):        # scrolling a focused web page
+            return
         if self._is_typing():
             return
         if self.input.is_key_down("Ctrl"):
@@ -470,6 +473,8 @@ class PyPawnDrone:
         import plot_scroll
         if plot_scroll.table_wheel(-1):     # selecting a table's layers
             return
+        if self._browser_wheel(-1):        # scrolling a focused web page
+            return
         if self._is_typing():
             return
         if self.input.is_key_down("Ctrl"):
@@ -480,6 +485,17 @@ class PyPawnDrone:
             self._on_shift_scroll_down()
         else:
             self._scroll_plot(-1)
+
+    def _browser_wheel(self, steps):
+        """Scroll the focused web browser, if any (pyactor_web_browser_input)."""
+        web = sys.modules.get('actors.pyactor_web_browser_input')
+        if web is None:
+            return False
+        try:
+            return web.wheel(steps)
+        except Exception as e:
+            ue.log_warning(f"PyPawnDrone: browser scroll error: {e}")
+            return False
 
     def _scroll_plot(self, steps):
         """No modifier: zoom the plot being pointed at"""
