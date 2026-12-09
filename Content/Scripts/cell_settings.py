@@ -13,14 +13,22 @@ shared_namespace  True: like a notebook, a def/import/variable from one cell
                   starts with a fresh, empty namespace.
 show_output       True: printed text, the last line's value, or the error
                   is shown under the cell after it runs.
-output_scale      Size of that output line relative to the cell.
+output_scale      Size of that output executor relative to the cell. 1.0:
+                  the same size as the cell (and as the executors = and
+                  tables spawn).
+output_max_lines  Output longer than this is cut, ending '... (N more
+                  lines)'. None: show it all (huge output builds a huge,
+                  slow Text3D).
+output_max_width  Lines longer than this are cut, ending '...'. None: no cut.
 
 Change the defaults below to keep a choice across launches.
 """
 
 shared_namespace = True
 show_output = True
-output_scale = 0.6
+output_scale = 1.0
+output_max_lines = None
+output_max_width = None
 
 # The globals all cells share while shared_namespace is on
 namespace = {}

@@ -26,7 +26,7 @@ from ue_math.nd_table.layer_letters import VK_TO_LAYER_LETTER
 #     box pool used to render multi-line selections.
 #   - drives a Win32 keyboard poll (GetAsyncKeyState + ToUnicode) so the
 #     focused actor types like notepad: layout-correct characters, Shift
-#     selection, Ctrl shortcuts (A/C/X/V/Tab, arrows, Home/End), and
+#     selection, Ctrl shortcuts (A/C/X/V/Z/Y/Tab, arrows, Home/End), and
 #     Ctrl+V image paste via PIL ImageGrab.
 #   - mouse polling is also Win32 (VK_LBUTTON) so callers don't have to
 #     thread an input_manager / HotkeyManager through.
@@ -323,16 +323,12 @@ class PyActorText3D:
             ref_idx = len(kernings) - 1
         if ref_idx < 0:
             ref_idx = 0
-        if (meshes is not None
-                and 0 <= ref_idx < len(meshes)
-                and meshes[ref_idx] is not None):
-            try:
-                _, e = meshes[ref_idx].GetComponentBounds()
-                glyph_h = e.z * 2.0
-                glyph_w = e.y * 2.0
+        if meshes is not None and 0 <= ref_idx < len(meshes):
+            b = cls._glyph_bounds(meshes[ref_idx])
+            if b is not None:
+                glyph_h = b[1].z * 2.0
+                glyph_w = b[1].y * 2.0
                 measured = True
-            except Exception:
-                pass
 
         row_aware = string_idx is not None and text is not None
 
@@ -398,6 +394,57 @@ class PyActorText3D:
         )
         return world_pt, scale_vec, actor_rot
 
+    # Glyph geometry is read once per text layout, not once per caret.
+    # Kerning positions are in the actor's own space and change only when
+    # Text3D lays the text out again, so one walk over the glyphs serves
+    # every caret / highlight / click placement until then. Without this a
+    # click or drag on a long text (ipconfig output: ~1700 glyphs, 30 lines)
+    # walked every glyph once per line placement: seconds per frame.
+    _GEOM_CACHE_MAX = 32
+    _geom_cache = {}
+    _glyph_bounds_ok = None     # do glyph meshes have GetComponentBounds?
+
+    @classmethod
+    def _glyph_bounds(cls, mesh):
+        """(origin, extent) of a glyph mesh, or None. GetComponentBounds is a
+        KismetSystemLibrary function in UE4, not a component method, so UEP's
+        glyph components usually lack it: probed once, then skipped instead
+        of raising AttributeError for every glyph on every placement."""
+        if mesh is None or cls._glyph_bounds_ok is False:
+            return None
+        try:
+            bounds = mesh.GetComponentBounds()
+        except AttributeError:
+            cls._glyph_bounds_ok = False
+            return None
+        except Exception:
+            return None
+        cls._glyph_bounds_ok = True
+        return bounds
+
+    @classmethod
+    def _geom_cached(cls, tag, kernings, extra, compute):
+        """compute() memoized on the text layout: which Text3D, what text
+        (``extra``), how many glyphs, and where the first and last glyph
+        sit (changes when the layout or font does). Callers must not
+        mutate what it returns."""
+        try:
+            first, last = kernings[0], kernings[-1]
+            r0 = first.get_relative_location()
+            r1 = last.get_relative_location()
+            key = (tag, last.get_full_name(), len(kernings), extra,
+                   (r0.x, r0.y, r0.z), (r1.x, r1.y, r1.z))
+        except Exception:
+            return compute()
+        hit = cls._geom_cache.get(key)
+        if hit is not None:
+            return hit
+        value = compute()
+        if len(cls._geom_cache) >= cls._GEOM_CACHE_MAX:
+            cls._geom_cache.pop(next(iter(cls._geom_cache)))
+        cls._geom_cache[key] = value
+        return value
+
     @classmethod
     def _whole_block_vertical(cls, t3d, meshes, glyph_h):
         """Caret (height, center_z) spanning the entire text block — the
@@ -407,18 +454,18 @@ class PyActorText3D:
         full_bot = None
         if meshes is not None:
             for m in meshes:
-                if m is None:
+                bounds = cls._glyph_bounds(m)
+                if bounds is None:
+                    if cls._glyph_bounds_ok is False:
+                        break
                     continue
-                try:
-                    o, e = m.GetComponentBounds()
-                    t = o.z + e.z
-                    b = o.z - e.z
-                    if full_top is None or t > full_top:
-                        full_top = t
-                    if full_bot is None or b < full_bot:
-                        full_bot = b
-                except Exception:
-                    continue
+                o, e = bounds
+                t = o.z + e.z
+                b = o.z - e.z
+                if full_top is None or t > full_top:
+                    full_top = t
+                if full_bot is None or b < full_bot:
+                    full_bot = b
         try:
             o, e = t3d.GetComponentBounds()
             t = o.z + e.z
@@ -445,7 +492,16 @@ class PyActorText3D:
         would split one line of mixed-height text into phantom rows.
 
         Returns (lines, kern_spacing) with lines a list of
-        {'kz', 'idxs'} ordered top→bottom, or ([], 0.0) when unusable."""
+        {'kz', 'idxs'} ordered top→bottom, or ([], 0.0) when unusable.
+        Memoized per layout (see _geom_cached)."""
+        if not kernings:
+            return [], 0.0
+        return cls._geom_cached(
+            'lines', kernings, glyph_h,
+            lambda: cls._text_lines_uncached(kernings, glyph_h))
+
+    @classmethod
+    def _text_lines_uncached(cls, kernings, glyph_h):
         pairs = []
         if kernings:
             for i in range(len(kernings)):
@@ -491,18 +547,20 @@ class PyActorText3D:
             top = bot = None
             if meshes is not None:
                 for i in idxs:
-                    if i >= len(meshes) or meshes[i] is None:
+                    if i >= len(meshes):
                         continue
-                    try:
-                        o, e = meshes[i].GetComponentBounds()
-                        t = o.z + e.z
-                        b = o.z - e.z
-                        if top is None or t > top:
-                            top = t
-                        if bot is None or b < bot:
-                            bot = b
-                    except Exception:
+                    bounds = cls._glyph_bounds(meshes[i])
+                    if bounds is None:
+                        if cls._glyph_bounds_ok is False:
+                            break
                         continue
+                    o, e = bounds
+                    t = o.z + e.z
+                    b = o.z - e.z
+                    if top is None or t > top:
+                        top = t
+                    if bot is None or b < bot:
+                        bot = b
             return top, bot
 
         # Map text rows to glyph lines.  Rows with no visible glyph (blank or
@@ -596,9 +654,18 @@ class PyActorText3D:
             spread between the surrounding glyphs in proportion to an
             estimated advance, or extrapolated at line starts/ends and on
             glyph-less lines; indentation is spread from the left margin.
+
+        Memoized per layout (see _geom_cached): callers must not mutate
+        the returned lists.
         """
         if not kernings:
             return None, None, None
+        return cls._geom_cached(
+            'caret_ys', kernings, text,
+            lambda: cls._caret_ys_uncached(text, kernings, meshes))
+
+    @classmethod
+    def _caret_ys_uncached(cls, text, kernings, meshes):
         n = len(text)
         nk = len(kernings)
 
@@ -620,13 +687,11 @@ class PyActorText3D:
             if ref_x is None:
                 ref_x = rel.x
             w = None
-            if meshes is not None and gi < len(meshes) and meshes[gi] is not None:
-                try:
-                    _, e = meshes[gi].GetComponentBounds()
-                    w = e.y * 2.0
+            if meshes is not None and gi < len(meshes):
+                bounds = cls._glyph_bounds(meshes[gi])
+                if bounds is not None:
+                    w = bounds[1].y * 2.0
                     widths.append(w)
-                except Exception:
-                    pass
             meas[i] = [rel.y, None if w is None else rel.y + w, rel.z]
         if not meas:
             return None, None, None
@@ -820,10 +885,13 @@ class PyActorText3D:
             best_idx = -1
             best_dist = float('inf')
             for i, mesh in enumerate(char_meshes):
-                if mesh is None:
+                bounds = self._glyph_bounds(mesh)
+                if bounds is None:
+                    if self._glyph_bounds_ok is False:
+                        break       # no glyph has bounds: grid fallback
                     continue
                 try:
-                    origin, extent = mesh.GetComponentBounds()
+                    origin, extent = bounds
                     lo_y = origin.y - extent.y
                     hi_y = origin.y + extent.y
                     lo_z = origin.z - extent.z
@@ -1026,6 +1094,9 @@ class PyActorText3D:
             a: r for a, r in cls._watched_renderer.items() if alive(a)}
         cls._highlight_actors = [a for a in cls._highlight_actors if alive(a)]
         cls._inline_images = [t for t in cls._inline_images if alive(t[0])]
+        cls._undo = {a: s for a, s in cls._undo.items() if alive(a)}
+        cls._redo = {a: s for a, s in cls._redo.items() if alive(a)}
+        cls._undo_group = None
         if not alive(cls._cursor_pyactor):
             cls._cursor_pyactor = None
         if not alive(cls._global_actor):
@@ -1333,6 +1404,95 @@ class PyActorText3D:
 
     HIGHLIGHT_NEWLINE_PAD = 20.0
 
+    # TEMP-HL-DEBUG: per-line dump comparing highlight placement with the
+    # glyphs' real world positions.  Remove once the drift is understood.
+    _HL_DEBUG = True
+    _hl_debug_last = None
+
+    @classmethod
+    def _debug_highlight(cls, actor, t3d, text, start, end):
+        if not cls._HL_DEBUG:
+            return
+        key = (id(actor), start, end, len(text))
+        if key == cls._hl_debug_last:
+            return
+        cls._hl_debug_last = key
+
+        def v(p):
+            return f'({p.x:.1f},{p.y:.1f},{p.z:.1f})' if p is not None else 'None'
+
+        try:
+            kernings = t3d.CharacterKernings
+            meshes = t3d.CharacterMeshes
+            ue.log(f'[HL-DBG] sel=[{start},{end}) len={len(text)} '
+                   f'kernings={len(kernings) if kernings else 0} '
+                   f'meshes={len(meshes) if meshes else 0}')
+            ue.log(f'[HL-DBG] actor loc={v(actor.get_actor_location())} '
+                   f'scale={v(actor.get_actor_scale())} '
+                   f'rot={actor.get_actor_rotation()}')
+            for name, fn in (('t3d world_loc', lambda: t3d.get_world_location()),
+                             ('t3d world_scale', lambda: t3d.get_world_scale()),
+                             ('t3d rel_loc', lambda: t3d.get_relative_location()),
+                             ('t3d rel_scale', lambda: t3d.get_relative_scale())):
+                try:
+                    ue.log(f'[HL-DBG] {name}={v(fn())}')
+                except Exception as e:
+                    ue.log(f'[HL-DBG] {name}=ERR {e}')
+            try:
+                _, e = meshes[0].GetComponentBounds()
+                ue.log(f'[HL-DBG] mesh0 bounds extent={v(e)}')
+            except Exception as e:
+                ue.log(f'[HL-DBG] mesh0 bounds=ERR {e}')
+            ys, ref_x, zs = cls._caret_ys(text, kernings, meshes)
+
+            rows = []
+            s = 0
+            while True:
+                nl = text.find('\n', s)
+                rows.append((s, len(text) if nl < 0 else nl))
+                if nl < 0:
+                    break
+                s = nl + 1
+            logged = 0
+            for r, (rs, re_) in enumerate(rows):
+                if re_ < start or rs > end:
+                    continue
+                if logged >= 12:
+                    ue.log('[HL-DBG] ... (more rows not logged)')
+                    break
+                logged += 1
+                vis = next((i for i in range(rs, re_) if text[i] not in ' \t'), None)
+                line = f'[HL-DBG] row {r} {text[rs:re_][:24]!r}'
+                if vis is not None:
+                    gi = cls._string_idx_to_glyph(text, vis)
+                    k = kernings[gi] if gi < len(kernings) else None
+                    if k is not None:
+                        try:
+                            line += f' | glyph{gi} rel={v(k.get_relative_location())}'
+                        except Exception as e:
+                            line += f' | rel=ERR {e}'
+                        try:
+                            line += f' world={v(k.get_world_location())}'
+                        except Exception as e:
+                            line += f' world=ERR {e}'
+                    if gi < len(meshes) and meshes[gi] is not None:
+                        try:
+                            line += f' mesh_world={v(meshes[gi].get_world_location())}'
+                        except Exception as e:
+                            line += f' mesh_world=ERR {e}'
+                if zs is not None:
+                    line += f' | caret_ys rel_y={ys[rs]:.1f} rel_z={zs[rs]:.1f}'
+                p = cls.compute_placement(
+                    actor, cls._string_idx_to_glyph(text, rs),
+                    string_idx=rs, text=text)
+                if p is not None:
+                    line += f' | placed={v(p[0])} scale_z={p[1].z:.3f}'
+                else:
+                    line += ' | placed=None'
+                ue.log(line)
+        except Exception as e:
+            ue.log_warning(f'[HL-DBG] failed: {e}')
+
     @classmethod
     def _update_highlight(cls):
         """Rebuild highlight boxes from current selection (one per line)."""
@@ -1352,6 +1512,7 @@ class PyActorText3D:
             return
         start, end = cls._sel_range()
         end = min(end, len(text))
+        cls._debug_highlight(actor, t3d, text, start, end)  # TEMP-HL-DEBUG
         pool_idx = 0
         s = start
         while s < end:
@@ -1620,11 +1781,144 @@ class PyActorText3D:
         has_all = cls._style_call(t3d, 'HasCharacterStyle', start, end - start, flag)
         if has_all is None:
             return
+        cls._record_undo(actor, t3d, 'style', merge=False)
         cls._style_call(t3d, 'SetCharacterStyle', start, end - start, flag, not has_all)
         # Bold changes glyph widths: re-place caret and highlight
         cls.show_cursor_at(actor, cls._string_idx_to_glyph(text, cls._string_idx),
                            string_idx=cls._string_idx, text=text)
         cls._update_highlight()
+
+    # ---- Undo / redo (Ctrl+Z, Ctrl+Y / Ctrl+Shift+Z) ----
+    # Per-actor stacks of (text, styles, caret, anchor) snapshots, each taken
+    # just before an edit.  Consecutive typed characters merge into one step
+    # per word (a typed space/newline closes the word), as do runs of
+    # Backspace or Delete; a paste, cut, selection delete or Ctrl+B/I/U on a
+    # selection is one step.
+    UNDO_LIMIT = 200
+    _undo = {}              # actor -> [snapshot, ...]
+    _redo = {}
+    # Open merge run: (actor, kind, last char, caret after the last edit).
+    _undo_group = None
+    # >0 while a multi-character edit (paste) runs: only its first change
+    # takes a snapshot.
+    _undo_batch = 0
+    _undo_batch_recorded = False
+
+    @classmethod
+    def _snapshot(cls, t3d):
+        text = str(t3d.Text or '')
+        try:
+            styles = [int(s) for s in t3d.CharacterStyles]
+        except Exception:
+            styles = [cls._style_at(t3d, i) for i in range(len(text))]
+        del styles[len(text):]
+        while styles and styles[-1] == 0:
+            styles.pop()
+        return (text, tuple(styles), cls._string_idx, cls._anchor)
+
+    @classmethod
+    def _record_undo(cls, actor, t3d, kind, ch='', merge=True):
+        """Call just before changing *actor*'s text.  'type' / 'back' / 'del'
+        edits continue the open run of the same kind instead of adding a step."""
+        if cls._undo_batch:
+            if cls._undo_batch_recorded:
+                return
+            cls._undo_batch_recorded = True
+            merge = False
+        cls._redo.pop(actor, None)
+        g = cls._undo_group
+        caret = cls._string_idx
+        if (merge and g is not None and g[0] is actor and g[1] == kind
+                and g[3] == caret and cls._anchor == caret
+                and not (kind == 'type' and g[2].isspace() and not ch.isspace())):
+            cls._undo_group = (actor, kind, ch, caret)
+            return
+        try:
+            snap = cls._snapshot(t3d)
+        except Exception as e:
+            ue.log_warning(f'PyActorText3D: undo step not recorded: {e!r}')
+            return
+        stack = cls._undo.setdefault(actor, [])
+        stack.append(snap)
+        del stack[:-cls.UNDO_LIMIT]
+        cls._undo_group = ((actor, kind, ch, caret)
+                           if kind in ('type', 'back', 'del') else None)
+
+    @classmethod
+    def _end_edit(cls, actor):
+        """After an edit: remember where the caret ended, so the next typed
+        character merges with this run only if typed right there."""
+        g = cls._undo_group
+        if g is not None and g[0] is actor:
+            cls._undo_group = (actor, g[1], g[2], cls._string_idx)
+
+    @classmethod
+    def _begin_undo_batch(cls):
+        if not cls._undo_batch:
+            cls._undo_batch_recorded = False
+        cls._undo_batch += 1
+
+    @classmethod
+    def _end_undo_batch(cls):
+        cls._undo_batch = max(0, cls._undo_batch - 1)
+        if not cls._undo_batch:
+            cls._undo_group = None
+
+    @classmethod
+    def _apply_snapshot(cls, actor, t3d, snap):
+        text, styles, caret, anchor = snap
+        try:
+            if t3d.Text is None or str(t3d.Text) != text:
+                t3d.Text = text
+        except Exception as e:
+            ue.log_warning(f'PyActorText3D: undo failed to set text: {e}')
+            return
+        try:
+            current = cls._snapshot(t3d)[1]
+        except Exception:
+            current = None
+        if current != styles:
+            cls._style_call(t3d, 'ClearCharacterStyles')
+            i = 0
+            while i < len(styles):
+                j = i
+                while j < len(styles) and styles[j] == styles[i]:
+                    j += 1
+                if styles[i]:
+                    cls._style_call(t3d, 'SetCharacterStyle', i, j - i,
+                                    styles[i], True)
+                i = j
+        cls._string_idx = max(0, min(caret, len(text)))
+        cls._anchor = max(0, min(anchor, len(text)))
+        cls.show_cursor_at(actor, cls._string_idx_to_glyph(text, cls._string_idx),
+                           string_idx=cls._string_idx, text=text)
+        cls._update_highlight()
+
+    @classmethod
+    def _undo_redo(cls, redo=False):
+        actor = cls._get_focused()
+        if actor is None:
+            return
+        try:
+            t3d = actor.get_actor_component(cls.TEXT_COMPONENT_NAME)
+        except Exception:
+            return
+        if t3d is None:
+            return
+        src = (cls._redo if redo else cls._undo).get(actor)
+        if not src:
+            return
+        try:
+            now = cls._snapshot(t3d)
+        except Exception as e:
+            ue.log_warning(f'PyActorText3D: {"redo" if redo else "undo"} failed: {e!r}')
+            return
+        dst = (cls._undo if redo else cls._redo).setdefault(actor, [])
+        dst.append(now)
+        del dst[:-cls.UNDO_LIMIT]
+        cls._undo_group = None
+        cls._pending_style = None
+        cls._apply_snapshot(actor, t3d, src.pop())
 
     # ---- Text mutation ----
 
@@ -1646,6 +1940,15 @@ class PyActorText3D:
         except Exception:
             text = ''
 
+        if ch == '\b' and not cls._has_sel() and min(cls._string_idx, len(text)) <= 0:
+            return      # Backspace at the start: nothing changes
+        if ch == '\b':
+            cls._record_undo(actor, t3d, 'back', ch, merge=not cls._has_sel())
+        else:
+            # Typing over a selection starts a new step; the word typed
+            # after it joins that step.
+            cls._record_undo(actor, t3d, 'type', ch, merge=not cls._has_sel())
+
         if cls._has_sel():
             start, end = cls._sel_range()
             # Typing over a selection keeps the selection's first style
@@ -1664,6 +1967,7 @@ class PyActorText3D:
                 except Exception as e:
                     ue.log_warning(f'PyActorText3D: failed to set text: {e}')
                     return
+                cls._end_edit(actor)
                 cls.show_cursor_at(actor, cls._string_idx_to_glyph(text, idx),
                                    string_idx=idx, text=text)
                 cls._update_highlight()
@@ -1693,6 +1997,7 @@ class PyActorText3D:
 
         cls._string_idx = idx
         cls._anchor = idx
+        cls._end_edit(actor)
 
         target_glyph = cls._string_idx_to_glyph(text, idx)
         cls.show_cursor_at(actor, target_glyph, string_idx=idx, text=text)
@@ -1908,6 +2213,7 @@ class PyActorText3D:
             return False
         start, end = cls._sel_range()
         new_text = text[:start] + text[end:]
+        cls._record_undo(actor, t3d, 'cut', merge=False)
         cls._style_call(t3d, 'RemoveCharacterStyles', start, end - start)
         try:
             t3d.Text = new_text
@@ -1973,6 +2279,14 @@ class PyActorText3D:
     def _paste(cls):
         if cls._get_focused() is None:
             return
+        cls._begin_undo_batch()     # the whole paste is one undo step
+        try:
+            cls._paste_into_focus()
+        finally:
+            cls._end_undo_batch()
+
+    @classmethod
+    def _paste_into_focus(cls):
         # Image first — if clipboard has a bitmap, inline-paste it.
         img = cls._clipboard_get_image()
         if img is not None:
@@ -2011,11 +2325,13 @@ class PyActorText3D:
         if idx >= len(text):
             return
         new_text = text[:idx] + text[idx + 1:]
+        cls._record_undo(actor, t3d, 'del', 'x')
         cls._style_call(t3d, 'RemoveCharacterStyles', idx, 1)
         try:
             t3d.Text = new_text
         except Exception:
             return
+        cls._end_edit(actor)
         cls.show_cursor_at(actor, cls._string_idx_to_glyph(new_text, idx),
                            string_idx=idx, text=new_text)
         cls._update_highlight()
@@ -2098,14 +2414,12 @@ class PyActorText3D:
             meshes = t3d.CharacterMeshes
             if meshes is not None:
                 for m in meshes:
-                    if m is None:
-                        continue
-                    try:
-                        _, e = m.GetComponentBounds()
-                        glyph_w = e.y * 2.0
+                    bounds = cls._glyph_bounds(m)
+                    if bounds is not None:
+                        glyph_w = bounds[1].y * 2.0
                         break
-                    except Exception:
-                        continue
+                    if cls._glyph_bounds_ok is False:
+                        break
         except Exception:
             pass
 
@@ -2251,6 +2565,10 @@ class PyActorText3D:
                 cls._cut(); return
             if vk == 0x56:    # V
                 cls._paste(); return
+            if vk == 0x5A:    # Z  — undo (Ctrl+Shift+Z redo)
+                cls._undo_redo(redo=shift); return
+            if vk == 0x59:    # Y  — redo
+                cls._undo_redo(redo=True); return
             if vk == 0x53:    # S  (save the table this cell belongs to)
                 renderer = cls._watched_renderer.get(cls._get_focused())
                 if renderer is not None:
@@ -2402,6 +2720,8 @@ class PyActorText3D:
                 cls._dispatched_down.discard(vk)
                 continue
             if not cls._keys_wanted():   # re-checked: Esc unfocuses
+                if vk == 0x1B and not ev.repeat:
+                    cls._idle_escape()   # an Esc after the one that left
                 continue
             if ev.repeat:
                 # Auto-repeat only keys whose first press went to a cell,
@@ -2426,6 +2746,28 @@ class PyActorText3D:
                 cls._event_kb = None
 
     @classmethod
+    def _idle_escape(cls):
+        """Esc pressed while nothing has the keyboard: hand it to the
+        PyActorGlobalClick idle-Esc handler (main.py hides the cursor).
+        Raw Input sees keys typed in other windows too, so only when this
+        process owns the foreground window."""
+        try:
+            import ctypes
+            from ctypes import wintypes
+            user32 = ctypes.WinDLL('user32')
+            user32.GetForegroundWindow.restype = wintypes.HWND
+            user32.GetWindowThreadProcessId.argtypes = [
+                wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+            hwnd = user32.GetForegroundWindow()
+            pid = wintypes.DWORD(0)
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+            if pid.value != ctypes.WinDLL('kernel32').GetCurrentProcessId():
+                return
+        except Exception:
+            pass
+        PyActorGlobalClick.run_idle_escape()
+
+    @classmethod
     def _poll_keyboard(cls):
         """Call each tick.  Fires character events on rising edges while focused."""
         if not cls._WIN32_TYPING_OK:
@@ -2447,6 +2789,8 @@ class PyActorText3D:
             for vk in range(256):
                 if curr[vk] and not cls._prev_vk_down[vk]:
                     cls._on_vk_rise(vk)
+        elif curr[0x1B] and not cls._prev_vk_down[0x1B]:
+            cls._idle_escape()
         for i in range(256):
             cls._prev_vk_down[i] = curr[i]
 
@@ -2662,6 +3006,11 @@ class PyActorText3D:
     @classmethod
     def _mouse_pressed(cls):
         """LMB pressed: click on a table cell or a text, or off them."""
+        # The cursor toggle's viewport-focus click (M / Esc) isn't a click
+        # on whatever cell is at screen centre.
+        if PyActorGlobalClick.is_synthetic_click():
+            cls._click_count = 0
+            return
         # Dragging a table's gridline isn't a click on the text behind it.
         table_resize = sys.modules.get('ue_math.nd_table.resize_controller')
         if table_resize is not None and table_resize.mouse_on_gridline():
@@ -2670,6 +3019,20 @@ class PyActorText3D:
             return
 
         hit = cls._trace_under_cursor()
+
+        # Gizmo mode (G): a click on a table grabs the whole table
+        gizmo = sys.modules.get('gizmo_edit_mode')
+        tables = sys.modules.get('ue_math.nd_table.unreal_integration')
+        if (gizmo is not None and tables is not None and hit is not None
+                and getattr(gizmo.GizmoEditMode, 'active', None) is not None):
+            try:
+                on_table = tables.table_root_of(hit.actor) is not None
+            except Exception:
+                on_table = False
+            if on_table:
+                cls._click_count = 0
+                cls._unfocus()
+                return
 
         # A click on a table cell selects it, like a spreadsheet (double-
         # click edits it); see ue_math.nd_table.sheet_selection.

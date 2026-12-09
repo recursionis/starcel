@@ -59,6 +59,10 @@ class Main:
         unreal_engine_tools.world = world
         # print(world)
 
+        # Cesium moves the world origin every 100 m by default; turn that off
+        import cesium_origin
+        cesium_origin.install(world, unreal_engine_tools.tickers)
+
         is_dedicated_server = KismetSystemLibrary.IsDedicatedServer(self.uobject)
 
         if not is_dedicated_server:
@@ -71,6 +75,11 @@ class Main:
             self.trace = TraceHelper(self.uobject)
 
             self.input.bind_press("M", self.input.toggle_cursor)
+            # Esc once nothing has the keyboard (the first Esc left the
+            # cell): turn the cursor off, like M. Comes from the Text3D raw
+            # key reader, which sees each Esc once and in order.
+            from actors.pyactor_global_click import PyActorGlobalClick
+            PyActorGlobalClick.set_idle_escape(self._escape_cursor_off)
 
             # G: gizmo editing mode — click any actor to attach the
             # translate/rotate/scale gizmo to it.
@@ -164,7 +173,7 @@ class Main:
             # self.test_text()
 
             startup_watch.mark('begin_play: test_spawn_all')
-            results = test_spawn_all(uobject=self.uobject, input_manager=self.input, tests=['test_table', 'test_nd_table', 'test_nd_table_text', 'test_nd_table_spread', 'test_3d_table_resize', 'test_3d_table_5x5x5', 'test_plot', 'test_math_examples', 'test_swaptube', 'test_manim', 'test_ga_graph', 'test_zoom_plot', 'test_latex'])
+            results = test_spawn_all(uobject=self.uobject, input_manager=self.input, tests=['test_table', 'test_nd_table', 'test_nd_table_text', 'test_nd_table_spread', 'test_3d_table_resize', 'test_3d_table_5x5x5', 'test_plot', 'test_math_examples', 'test_swaptube', 'test_manim', 'test_ga_graph', 'test_note_graph', 'test_zoom_plot', 'test_latex'])
             print(results)
 
             startup_watch.mark('begin_play: spawn_icon_balls')
@@ -195,6 +204,11 @@ class Main:
     def end_play(self, reason):
         ue.log("Ending play")
         startup_watch.stop()
+        try:
+            from actors.pyactor_global_click import PyActorGlobalClick
+            PyActorGlobalClick.set_idle_escape(None)
+        except Exception:
+            pass
         import unreal_engine_tools
         unreal_engine_tools.invalidate_world_cache()
         for ticker in unreal_engine_tools.tickers:
@@ -243,6 +257,20 @@ class Main:
             ue.log("Left Control is currently down")
         if self.input.is_chord_down("Ctrl+Shift"):
             ue.log("Ctrl+Shift combo is down")
+
+    def _escape_cursor_off(self, *args):
+        """Esc with no text or cell selection taking the keyboard: back to
+        looking around. Leaves gizmo mode, hides the cursor the same way M
+        does (its focus click recaptures the mouse) and possesses the drone
+        if the stickman has control."""
+        gizmo = getattr(self, 'gizmo_mode', None)
+        if gizmo is not None and gizmo.enabled:
+            gizmo.disable(restore_cursor=False)
+        if getattr(self.input, '_cursor_visible', False):
+            self.input.toggle_cursor()
+        if (getattr(self, 'pawn', None) is not None
+                and not getattr(self, 'controlling_drone', True)):
+            self.toggle_pawn()
 
     @staticmethod
     def _unless_typing(fn):

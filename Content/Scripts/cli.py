@@ -124,6 +124,11 @@ class _CommandNode:
         exe_name = os.path.basename(cmd).lower()
         flags = subprocess.CREATE_NO_WINDOW if self._no_window else 0
 
+        # cmd('ipconfig /all'): without /c, cmd.exe opens an interactive
+        # shell and ignores the command, so run it with /c unless given /c or /k
+        if exe_name == "cmd.exe" and not (args_list and args_list[0].lower() in ("/c", "/k")):
+            args_list = ["/c"] + list(args_list)
+
         # Interactive commands — still hidden unless no_window is explicitly False
         if exe_name in INTERACTIVE_COMMANDS:
             return_code = subprocess.run([cmd] + list(args_list),

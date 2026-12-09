@@ -15,7 +15,8 @@ Pieces
 No attach_to_actor – each piece stores a world-space offset from the target,
 updated manually every tick.  This avoids any attachment / collision side-effects.
 
-Hover : emissive ×5 + RGB +0.5 while cursor is over a piece.
+Idle opacity BASE_OPACITY (0.4).
+Hover : emissive ×2, RGB +0.2, opacity HOVER_OPACITY while cursor is over a piece.
 """
 
 import unreal_engine as ue
@@ -98,15 +99,32 @@ _piece_off = {}   # actor → FVector offset from target centre (world-space)
 _bbox_dynamic = {}   # actor → ('corner',(dx,dy,dz)) | ('edge',ai,dj,dk) | ('wire',ai,dj,dk) | ('bracket',(dx,dy,dz,seg_axis))
 _hover_groups = {}   # actor → list of sibling actors that hover/unhover together (e.g. the 3 segments of one L-bracket)
 
-def _set_color(actor, red, green, blue, emissive):
+_actor_opacity = {}  # actor → base opacity (restored on hover exit)
+_actor_shape = {}    # actor → 'cube' | 'cyl' | 'cone' (analytic cursor picking)
+
+_SHAPE_OF_PATH = {SH_CUBE: 'cube', SH_CYL: 'cyl', SH_CONE: 'cone'}
+
+# Idle opacity of every piece (was 0.8; halved so the gizmo is twice as see-through).
+BASE_OPACITY = 0.4
+
+# Hover look: slight lighten, modest glow, and MORE transparent than idle so
+# the piece doesn't bloom into an opaque white blob that hides the target.
+HOVER_LIGHTEN = 0.2
+HOVER_EMISSIVE_MUL = 2.0
+HOVER_OPACITY = 0.175
+
+def _set_color(actor, red, green, blue, emissive, opacity=None):
     mid = _actor_mid.get(actor)
     if not mid: return
     try: mid.set_material_vector_parameter('Color', ue.FVector(red, green, blue))
     except: pass
     try: mid.set_material_scalar_parameter('Emissive Multiplier', emissive)
     except: pass
+    if opacity is not None:
+        try: mid.set_material_scalar_parameter('Opacity', opacity)
+        except: pass
 
-def _apply_color(actor, red, green, blue, emissive=2.0, opacity=0.8):
+def _apply_color(actor, red, green, blue, emissive=2.0, opacity=BASE_OPACITY):
     # Delegate to unreal_engine_tools.apply_material so the gizmo uses the
     # same material-loading + MID-creation path as the rest of the project.
     try:
@@ -121,6 +139,7 @@ def _apply_color(actor, red, green, blue, emissive=2.0, opacity=0.8):
         )
         _actor_mid[actor] = mid
         _actor_colors[actor] = (red, green, blue, emissive)
+        _actor_opacity[actor] = opacity
     except Exception as e:
         _log(f"color fail: {e}")
 
@@ -128,12 +147,18 @@ def _hover_enter(actor):
     for t in _hover_groups.get(actor, [actor]):
         if t in _actor_colors:
             red, green, blue, emissive = _actor_colors[t]
-            _set_color(t, min(red+0.5, 1), min(green+0.5, 1), min(blue+0.5, 1), emissive * 5)
+            base_op = _actor_opacity.get(t, BASE_OPACITY)
+            _set_color(t,
+                       min(red + HOVER_LIGHTEN, 1),
+                       min(green + HOVER_LIGHTEN, 1),
+                       min(blue + HOVER_LIGHTEN, 1),
+                       emissive * HOVER_EMISSIVE_MUL,
+                       min(HOVER_OPACITY, base_op))
 
 def _hover_exit(actor):
     for t in _hover_groups.get(actor, [actor]):
         if t in _actor_colors:
-            _set_color(t, *_actor_colors[t])
+            _set_color(t, *_actor_colors[t], _actor_opacity.get(t, BASE_OPACITY))
 
 # spawn helper
 def _spawn(path, loc, rot, sc, label, offset):
@@ -150,7 +175,14 @@ def _spawn(path, loc, rot, sc, label, offset):
     actor.set_actor_transform(FTransform(loc, rot, sc))
     actor.set_actor_label(label)
     _piece_off[actor] = offset
+    _actor_shape[actor] = _SHAPE_OF_PATH.get(path)
     return actor
+
+
+def piece_shape(actor):
+    """'cube' / 'cyl' / 'cone' for a gizmo piece, None for anything else.
+    BasicShapes are 100uu, centred on the pivot, authored along +Z."""
+    return _actor_shape.get(actor)
 
 # bbox helpers
 def _component(v, i):
@@ -214,8 +246,12 @@ def _rotate_local(rotation, local_vec):
     # converter has no FQuat→Q branch, so that path errors every tick.
     return rotation * local_vec
 
-def bbox_piece_world_transform(target, kind, data):
-    """Return (world_loc, world_rot, world_scale) for a dynamic bbox piece."""
+def bbox_piece_world_transform(target, kind, data, handle_scale=1.0):
+    """Return (world_loc, world_rot, world_scale) for a dynamic bbox piece.
+
+    handle_scale multiplies handle size / wire thickness only (the screen-
+    space ratio from GizmoController); positions always sit on the bbox."""
+    hs = handle_scale
     loc = target.get_actor_location()
     rot = target.get_actor_rotation()
     h = bbox_world_half_extent(target)
@@ -224,7 +260,7 @@ def bbox_piece_world_transform(target, kind, data):
         dx, dy, dz = data
         local_off = FVector(dx * h.x, dy * h.y, dz * h.z)
         world_off = _rotate_local(rot, local_off)
-        return (loc + world_off, rot, FVector(0.20, 0.20, 0.20))
+        return (loc + world_off, rot, FVector(0.20, 0.20, 0.20) * hs)
 
     if kind == 'edge':
         ai, dj, dk = data
@@ -234,7 +270,7 @@ def bbox_piece_world_transform(target, kind, data):
         comps[others[1]] = dk * _component(h, others[1])
         local_off = _vec_from_components(*comps)
         world_off = _rotate_local(rot, local_off)
-        return (loc + world_off, rot, FVector(0.16, 0.16, 0.16))
+        return (loc + world_off, rot, FVector(0.16, 0.16, 0.16) * hs)
 
     if kind == 'wire':
         ai, dj, dk = data
@@ -249,7 +285,7 @@ def bbox_piece_world_transform(target, kind, data):
         combined = KismetMathLibrary.ComposeRotators(axis_rot, rot)
         length = 2.0 * _component(h, ai)
         return (loc + world_off, combined,
-                FVector(0.03, 0.03, length / 100.0))
+                FVector(0.03 * hs, 0.03 * hs, length / 100.0))
 
     if kind == 'bracket':
         # One leg of an L-shape at corner (dx,dy,dz). The leg lies along local
@@ -274,18 +310,18 @@ def bbox_piece_world_transform(target, kind, data):
         combined = KismetMathLibrary.ComposeRotators(axis_rot, rot)
 
         return (loc + world_off, combined,
-                FVector(0.06, 0.06, seg_length / 100.0))
+                FVector(0.06 * hs, 0.06 * hs, seg_length / 100.0))
 
     return (loc, rot, FVector(1, 1, 1))
 
-def update_bbox_piece(actor, target):
+def update_bbox_piece(actor, target, handle_scale=1.0):
     """Reposition + re-orient + re-scale a bbox piece to follow target."""
     spec = _bbox_dynamic.get(actor)
     if not spec:
         return
     kind, data = spec
     try:
-        wloc, wrot, wscale = bbox_piece_world_transform(target, kind, data)
+        wloc, wrot, wscale = bbox_piece_world_transform(target, kind, data, handle_scale)
         actor.set_actor_transform(FTransform(wloc, wrot, wscale))
     except Exception as e:
         _log(f"bbox update fail: {e}")
@@ -305,6 +341,8 @@ def test_gizmos(location=None):
     _piece_off.clear()
     _actor_mid.clear()
     _actor_colors.clear()
+    _actor_opacity.clear()
+    _actor_shape.clear()
     _bbox_dynamic.clear()
     _hover_groups.clear()
     _local_extent_cache.clear()
@@ -343,12 +381,14 @@ def gizmo_size_for(target):
         return 1.0
 
 
-def build_gizmo(target, size=1.0):
+def build_gizmo(target, size=1.0, scale_handles=True):
     """
     Build the full gizmo (arrows, rings, scale cubes, planes, bbox) around an
     already-existing *target* actor.
 
     size — multiplier for handle offsets + scales (see gizmo_size_for).
+    scale_handles — False: only move and rotate (no scale cubes, no bbox),
+    for targets that can't be scaled, such as a table's root.
 
     Returns a dict:
       handles        actor → (kind, data)      interactive pieces
@@ -401,7 +441,7 @@ def build_gizmo(target, size=1.0):
 
     # ── scale handles  (small Cube, 175 uu along axis past arrows)
     _log("-- scale --")
-    for name, ax, rgb in AXES6:
+    for name, ax, rgb in (AXES6 if scale_handles else ()):
         off = ax * (175 * s)
         a = _spawn(SH_CUBE, base + off, FRotator(0, 0, 0),
                      FVector(0.18, 0.18, 0.18) * s, f"GS_{name}", off)
@@ -431,7 +471,7 @@ def build_gizmo(target, size=1.0):
     #   Shift → scale symmetrically from center (center stays, both sides move)
     #   Alt   → fine-grained (0.1× delta)
     _log("-- bbox --")
-    for ai, dj, dk in BBOX_EDGES:
+    for ai, dj, dk in (BBOX_EDGES if scale_handles else ()):
         a = _spawn(SH_CYL, base, FRotator(0, 0, 0),
                    FVector(0.03, 0.03, 0.5),
                    f"GBB_W_{ai}{dj:+d}{dk:+d}", FVector(0, 0, 0))
@@ -448,7 +488,7 @@ def build_gizmo(target, size=1.0):
     # along one local axis (X, Y, Z) so the trio forms a 3D L-shape selection
     # marker. All 3 segments share the same bbox_corner drag and hover/unhover
     # together via _hover_groups.
-    for dx, dy, dz in BBOX_CORNERS:
+    for dx, dy, dz in (BBOX_CORNERS if scale_handles else ()):
         seg_actors = []
         for seg_axis in (0, 1, 2):
             a = _spawn(SH_CYL, base, FRotator(0, 0, 0),
@@ -463,7 +503,7 @@ def build_gizmo(target, size=1.0):
         for a in seg_actors:
             _hover_groups[a] = seg_actors
 
-    for ai, dj, dk in BBOX_EDGES:
+    for ai, dj, dk in (BBOX_EDGES if scale_handles else ()):
         a = _spawn(SH_CUBE, base, FRotator(0, 0, 0),
                    FVector(0.16, 0.16, 0.16),
                    f"GBB_E_{ai}{dj:+d}{dk:+d}", FVector(0, 0, 0))
@@ -480,6 +520,7 @@ def build_gizmo(target, size=1.0):
         'piece_offsets': piece_offsets,
         'bbox_dynamic': bbox_dynamic,
         'actors': list(piece_offsets.keys()),
+        'size': s,
     }
 
 
@@ -489,7 +530,8 @@ def destroy_gizmo(info):
     if not info:
         return
     for a in info.get('actors', []):
-        for d in (_piece_off, _actor_mid, _actor_colors, _bbox_dynamic, _hover_groups):
+        for d in (_piece_off, _actor_mid, _actor_colors, _actor_opacity, _actor_shape,
+                  _bbox_dynamic, _hover_groups):
             d.pop(a, None)
         try:
             a.actor_destroy()

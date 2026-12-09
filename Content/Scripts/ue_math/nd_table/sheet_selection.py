@@ -250,6 +250,8 @@ def pos_at_ray(r, origin, direction, keep=None):
     table = r._last_table
     if table is None or r._last_world_location is None:
         return None
+    # The table may be moved / turned (its root): work in its layout space
+    origin, direction = r.ray_to_layout(origin, direction)
     ndim = table.ndim
     o = _orient(r)
     extras = [_extra(r, keep)] if keep is not None else list(r.block_offsets)
@@ -296,14 +298,15 @@ def pos_at_ray(r, origin, direction, keep=None):
     return best
 
 
-def _camera():
-    """(location, forward, up) of the view, or None."""
+def _camera(r):
+    """(location, forward, up) of the view in *r*'s layout space, or None."""
     try:
         from unreal_engine_tools import get_world
         from .resize_controller import _camera_axes
-        return _camera_axes(get_world().get_player_controller(0))
+        loc, forward, up = _camera_axes(get_world().get_player_controller(0))
     except Exception:
         return None
+    return r.to_layout(loc, real=True), r.dir_to_layout(forward), r.dir_to_layout(up)
 
 
 def screen_axes(r):
@@ -312,7 +315,7 @@ def screen_axes(r):
     axis is None when the table has no axis for it."""
     ndim = r._last_table.ndim
     o = _orient(r)
-    cam = _camera()
+    cam = _camera(r)
     if cam is None:         # as if looking at a wall table from the front
         right, down, forward = (np.array([0.0, 1.0, 0.0]),
                                 np.array([0.0, 0.0, -1.0]),
@@ -423,7 +426,8 @@ class _Boxes:
             return
         self.used += 1
         size = np.maximum(hi - lo, 0.5)
-        actor.set_actor_location(_vec((lo + hi) / 2))
+        # Turned with the table: attached to its root (see _spawn_mesh)
+        actor.set_actor_location(_vec(self.r.to_world((lo + hi) / 2)))
         actor.set_actor_scale(_vec(size / 100.0))
         actor.SetActorHiddenInGame(False)
 
@@ -460,6 +464,9 @@ def _spawn_mesh(r, mesh_asset, colour, opacity):
         mesh.set_material(0, mid)
         actor.SetActorHiddenInGame(True)
         _spawned_names[id(actor)] = actor.get_name()
+        adopt = getattr(r, 'adopt', None)
+        if adopt is not None:
+            adopt(actor)        # moves and turns with the table
         return actor
     except Exception as e:
         ue.log_warning(f"Cell selection: highlight not spawned: {e!r}")
@@ -1382,7 +1389,7 @@ class FillHandle:
         corner = self.corner()
         if corner is None:
             return
-        self.actor.set_actor_location(_vec(corner))
+        self.actor.set_actor_location(_vec(s.renderer.to_world(corner)))
         self.actor.SetActorHiddenInGame(False)
         self.visible = True
         from .resize_controller import watch
@@ -1671,7 +1678,7 @@ def drag():
 
 def _layer_sign(renderer):
     """+1 when the layers go away from the camera, else -1."""
-    cam = _camera()
+    cam = _camera(renderer)
     forward = cam[1] if cam is not None else _orient(renderer)[2]
     return 1 if _orient(renderer)[2] @ forward >= 0 else -1
 

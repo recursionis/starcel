@@ -80,6 +80,7 @@ from __future__ import annotations
 import html
 import inspect
 import math
+import random
 import time
 import traceback
 from dataclasses import dataclass
@@ -2340,11 +2341,71 @@ def cga3d_reflections(clock=time.monotonic, reflection=None, period=None, n=625)
     return alg, [scene], dict(conformal=True, gl=True, animate=True, alpha=1,
                               pointRadius=3.0)
 
+# 3D PGA: circular spline (draggable)
+#
+# Circle arcs through the points, each tangent to the one before. The centre of
+# arc i is where the line through the previous centre and p_i meets the
+# perpendicular bisector of p_i p_i+1 (planes really, through the z = 0 drawing). The
+# rotor about it, the product of those two, takes p_i to p_i+1 and exp(t log R) traces
+# the arc. The seed point c0 gives the direction the spline leaves p0 in: drag it too.
+
+def pga_log(R):
+    """ganja's .Log of a normalized 3D PGA rotor or translator a + B, B one line."""
+    a, B = R.grade(0).e, R.grade(2)
+    s = -(B * B).e                       # sin² of half the angle; 0 for a translator
+    if s < 1e-12:
+        return B / a
+    return (math.atan2(math.sqrt(s), a) / math.sqrt(s)) * B
+
+
+def pga_exp(B):
+    """e**B of a 3D PGA bivector that is one line (Euclidean or ideal)."""
+    s = -(B * B).e
+    if s < 1e-12:
+        return 1 + B
+    t = math.sqrt(s)
+    return math.cos(t) + (math.sin(t) / t) * B
+
+
+def pga3d_circular_spline(n=5, seed=None):
+    alg = Algebra(3, 0, 1)
+    rnd = random.Random(seed).random
+    point = lambda x, y: alg.vector(e0=1, e1=x, e2=y).dual()
+    p = [point(-1.5 + i * 3 / (n - 1), rnd() * 0.6) for i in range(n)]
+    c0 = p[0] - alg.vector(e1=.25, e2=.25).dual()               # the seed point
+
+    def orbit(R, x):
+        """the arc from x to R x ~R, in 63 segments (ganja adds an empty 64th)"""
+        B = pga_log(R)
+        pts = [(M * x * ~M).grade(3) for M in (pga_exp(i / 63 * B) for i in range(64))]
+        return [[a, b] for a, b in zip(pts, pts[1:])]
+
+    def scene():
+        R = []
+        for i in range(n - 1):
+            # line through the previous centre and p_i
+            L1 = pga_log(R[i - 1] if i else p[0] * c0.conjugate()) & ~p[i]
+            # perpendicular bisector of p_i p_i+1
+            L2 = (p[i] + p[i + 1]) | (p[i] & p[i + 1])
+            # kingdon's & and | differ in sign from ganja's: -R is the same rotation
+            # but its log is the other arc, the one that goes on smoothly
+            R.append(-(L2 * L1).normalized())
+        out = [0xFF9900]
+        for i, q in enumerate(p):
+            out += [q, f'p{i}']
+        out.append(0x0E94FB)
+        for Ri, q in zip(R, p):
+            out += orbit(Ri, q)
+        return out + [c0]
+    scene.points, scene.seed = p, c0
+    return alg, [scene], dict(lineWidth=3, grid=1)
+
+
 EXAMPLES = {f.__name__: f for f in (
     pga2d_triangle, cga3d_points_spheres_planes, cga3d_project_reject,
     pga3d_distances_and_angles, pga3d_points_and_lines, pga3d_rigid_body,
     pga3d_rotor_estimation, cga3d_delta_robot, cga3d_spherical_robot,
-    cga3d_reflections)}
+    cga3d_reflections, pga3d_circular_spline)}
 
 
 def show(name, button=True, **options):

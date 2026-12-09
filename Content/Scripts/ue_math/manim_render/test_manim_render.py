@@ -1326,7 +1326,7 @@ class World(unittest.TestCase):
 
     def test_example_names_exist(self):
         module = worker.load_module(client.EXAMPLES_PATH)
-        self.assertEqual(len(client.example_names()), 18)
+        self.assertEqual(len(client.example_names()), 20)
         for name in client.example_names():
             self.assertTrue(issubclass(worker.find_scene(module, name), Scene))
 

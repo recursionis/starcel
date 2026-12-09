@@ -16,6 +16,7 @@ EXAMPLES = (
     'LorenzAttractor', 'SurfaceMorph', 'HopfFibration', 'BooleanAndText',
     'SecretKinks', 'SineBifurcation', 'BifurcationToMandelbrot',
     'MandelbrotOrbitCloud', 'SpinningPinch', 'MandelbrotJuliaSolid',
+    'AnalyticContinuation', 'PrimeCounting',
 )
 
 
@@ -1519,3 +1520,411 @@ class MandelbrotJuliaSolid(ThreeDScene):
                        glow=self.GLOW, depth_test=False)
         m.faded = None
         return m
+
+
+# THE RIEMANN ZETA FUNCTION (AnalyticContinuation, PrimeCounting)
+
+import math
+
+# B_2k / (2k)! for the Euler-Maclaurin tail of zeta()
+_ZETA_TAIL = []
+for _k, _b in enumerate((1/6, -1/30, 1/42, -1/30, 5/66, -691/2730, 7/6, -3617/510,
+                         43867/798, -174611/330, 854513/138, -236364091/2730), 1):
+    _ZETA_TAIL.append(_b / math.factorial(2 * _k))
+
+
+def zeta(s):
+    """The Riemann zeta function, in numpy, for every complex s but 1 (the
+    pole, inf or nan there). Euler-Maclaurin: sum_{n<N} n^-s, then the integral
+    and twelve Bernoulli terms of the rest; to about 1e-11 for |Im s| up to a
+    few hundred and Re s down to -5 (checked against mpmath)."""
+    s = np.asarray(s, complex)
+    shape, s = s.shape, s.ravel()
+    N = 30 + int(np.abs(s.imag).max(initial=0.0) / 2)
+    logs = np.log(np.arange(1, N, dtype=float))[:, None]
+    out = np.empty(len(s), complex)
+    with np.errstate(all='ignore'):
+        for a in range(0, len(s), 4096):
+            z = s[a:a + 4096]
+            total = np.exp(-z[None, :] * logs).sum(axis=0)
+            total += N ** (1 - z) / (z - 1) + 0.5 * N ** (-z)
+            rising, power = z.copy(), N ** (-z - 1.0)       # s (s+1) ... (s+2k-2)
+            for k, c in enumerate(_ZETA_TAIL):
+                total += c * rising * power
+                rising = rising * (z + 2 * k + 1) * (z + 2 * k + 2)
+                power = power / (N * N)
+            out[a:a + 4096] = total
+    return out.reshape(shape)
+
+
+def zeta_zeros(count):
+    """Heights t of the first *count* zeros 1/2 + it of zeta: where Hardy's
+    Z(t) = e^(i theta(t)) zeta(1/2 + it), which is real, changes sign."""
+    from scipy.special import loggamma
+
+    def hardy(t):
+        theta = loggamma(0.25 + 0.5j * t).imag - 0.5 * t * np.log(PI)
+        return (np.exp(1j * theta) * zeta(0.5 + 1j * t)).real
+    top = 2 * PI * count / max(np.log(count), 1.0) + 30.0
+    while True:
+        t = np.arange(10.0, top, 0.02)
+        z = hardy(t)
+        at = np.flatnonzero(np.sign(z[1:]) != np.sign(z[:-1]))
+        if len(at) >= count:
+            break
+        top *= 1.5
+    a, b, fa = t[at], t[at + 1], z[at]
+    for _ in range(40):
+        m = (a + b) / 2
+        fm = hardy(m)
+        left = np.sign(fm) == np.sign(fa)
+        a, fa, b = np.where(left, m, a), np.where(left, fm, fa), np.where(left, b, m)
+    return ((a + b) / 2)[:count]
+
+
+def hsl(hue, saturation, lightness):
+    import colorsys
+    return rgb_to_hex(colorsys.hls_to_rgb(hue % 1.0, lightness, saturation))
+
+
+def label_box(tex, font_size=48):
+    """A formula on a faint grey card in the top left corner."""
+    box = Rectangle(tex.get_width() + 0.6, tex.get_height() + 0.5, stroke_width=0,
+                    fill_color=GREY_B, fill_opacity=0.18).to_corner(UL, buff=0.6)
+    tex.move_to(box)
+    return VGroup(box, tex)
+
+
+class AnalyticContinuation(Scene):
+    """
+    The zeta function as a map of the plane. The grid over Re(s) > 1, where
+    zeta(s) is the sum of 1/n^s, is carried to zeta(s); then the grid over
+    Re(s) < 1, where only the analytic continuation reaches, follows. Last,
+    the critical line s = 1/2 + it is traced out for t from 0 to T_END: the
+    curve zeta(1/2 + it), which runs through 0 at every zero of zeta.
+
+    Every point of a grid line moves along the straight line from s to
+    zeta(s). Lines of constant Re(s) are coloured by Re(s), from red on the
+    left to violet on the right; lines of constant Im(s) are grey.
+    """
+
+    UNIT = 1.35             # manim units per unit of the plane
+    CENTER = 0.75           # the point of the plane in the middle of the frame
+    LIMIT = 40.0            # what lands further out than this is left out
+    LEFT, RIGHT, TOP = -4.5, 6.0, 3.0   # the grid: LEFT < Re(s) < RIGHT, |Im(s)| <= TOP
+    STEP = 0.5              # between grid lines
+    MORPH = 5.0             # seconds for each half of the grid
+    T_END, TRACE = 100.0, 20.0          # the critical line up to t = T_END, in TRACE s
+    PIECE = 1.0             # the traced curve is kept in pieces of this much t
+    GOLD, BLUE, TEAL = '#e3b341', '#4f86c6', '#5fa3a0'
+
+    def at(self, w):
+        """manim points of the complex numbers w (an array)."""
+        w = (np.asarray(w, complex) - self.CENTER) * self.UNIT
+        return np.stack([w.real, w.imag, np.zeros(len(w))], axis=1)
+
+    def path(self, w):
+        """Bezier points through w, broken where w leaves the plane (or is nan)."""
+        w = np.asarray(w, complex)
+        ok = np.isfinite(w) & (np.abs(w - self.CENTER) < self.LIMIT)
+        keep = ok[:-1] & ok[1:]
+        a, b = w[:-1][keep], w[1:][keep]
+        return self.at(np.stack([a, (a + b) / 2, b], axis=1).reshape(-1))
+
+    def grid(self, left, right):
+        """[(domain samples, zeta of them, colour)] for left < Re(s) < right."""
+        lines, top = [], self.TOP
+        t = np.linspace(-top - 0.2, top + 0.2, 321)
+        first = np.ceil((left + 1e-9) / self.STEP) * self.STEP
+        for sigma in np.arange(first, right - 1e-9, self.STEP):
+            hue = 0.0 + 0.78 * (sigma - self.LEFT) / (self.RIGHT - self.LEFT)
+            lines.append((sigma + 1j * t, hsl(hue, 0.6, 0.62)))
+        # Re(s) towards 1 more and more densely: zeta(s) runs off near the pole
+        if left >= 1:
+            sigma = 1 + np.geomspace(1e-3, right - 1, 400)
+        else:
+            sigma = 1 - np.geomspace(1e-3, 1 - left, 400)[::-1]
+        for y in np.arange(-top, top + 1e-9, self.STEP):
+            lines.append((sigma + 1j * y, GREY_B))
+        return [(s, zeta(s), c) for s, c in lines]
+
+    def morphing(self, lines, alpha):
+        """VMobjects of the grid lines, alpha of the way from s to zeta(s)."""
+        group = VGroup()
+        for s, w, colour in lines:
+            group.add(VMobject(stroke_color=colour, stroke_width=3.2, stroke_opacity=0.5))
+        tracker = ValueTracker(alpha)
+
+        def move(g):
+            a = tracker.get_value()
+            with np.errstate(all='ignore'):
+                for line, (s, w, _) in zip(g, lines):
+                    line.set_points(self.path(s + a * (w - s) if a > 0 else s))
+        move(group)
+        group.add_updater(move)
+        return group, tracker
+
+    def axes(self):
+        faint = dict(color=GREY_A, stroke_width=2, stroke_opacity=0.45)
+
+        def tex(s, size):
+            return Tex(s, font_size=size).set_fill(GREY_A, opacity=0.45)
+        left, right = self.at([self.CENTER - 5.0, self.CENTER + 4.7])[:, 0]
+        o = self.at([0])[0]
+        out = VGroup(Arrow(np.array([left, 0, 0]), np.array([right, 0, 0]), buff=0, **faint),
+                     Arrow(o + 2.85 * DOWN, o + 2.85 * UP, buff=0, **faint))
+        for k in (-3, -2, -1, 1, 2, 3, 4, 5):
+            p = self.at([k])[0]
+            out.add(Line(p + 0.07 * DOWN, p + 0.07 * UP, **faint),
+                    tex(str(k), 28).next_to(p, DOWN, buff=0.2))
+        for k in (-2, -1, 1, 2):
+            p = self.at([1j * k])[0]
+            out.add(Line(p + 0.07 * LEFT, p + 0.07 * RIGHT, **faint),
+                    tex('%di' % k, 28).next_to(p, LEFT, buff=0.15))
+        out.add(tex(r'\mathrm{Re}', 40).next_to(np.array([right, 0, 0]), DR, buff=0.08),
+                tex(r'\mathrm{Im}', 40).next_to(o + 2.85 * UP, RIGHT, buff=0.15))
+        return out
+
+    def construct(self):
+        right, rt = self.morphing(self.grid(1.0, self.RIGHT), 0.0)
+        left, lt = self.morphing(self.grid(self.LEFT, 1.0), 0.0)
+        self.add(self.axes())
+
+        sum_label = label_box(Tex(
+            r'\zeta(s) = \sum_{n=1}^{\infty} \frac{1}{n^{s}}, \quad \mathrm{Re}(s) > 1'))
+        self.play(FadeIn(right), FadeIn(sum_label), run_time=1.0)
+        self.play(FadeIn(left), run_time=1.0)
+        self.wait(0.5)
+        self.play(rt.animate.set_value(1.0), run_time=self.MORPH)
+        self.wait(1.0)
+
+        continued = label_box(Tex(
+            r'\zeta(s) = 2^{s} \pi^{s-1} \sin\left(\frac{\pi s}{2}\right)'
+            r' \Gamma(1-s) \, \zeta(1-s), \quad \mathrm{Re}(s) < 1', font_size=40))
+        self.play(FadeOut(sum_label), FadeIn(continued), run_time=1.0)
+        self.play(lt.animate.set_value(1.0), run_time=self.MORPH)
+        self.wait(1.0)
+        for g in (left, right):
+            g.clear_updaters()
+
+        self.trace(continued)
+        self.wait(1.5)
+
+    def trace(self, before):
+        """zeta(1/2 + it) for t from 0 to T_END, drawn as t goes, with a dot at
+        its end. The curve is a row of finished pieces (which never change
+        again, so Unreal needn't move them) and the piece being drawn."""
+        t = ValueTracker(0.0)
+        dt = 0.01
+        ts = np.arange(0.0, self.T_END + dt / 2, dt)
+        w = zeta(0.5 + 1j * ts)
+        per = int(round(self.PIECE / dt))
+        style = dict(stroke_color=self.GOLD, stroke_width=6)
+        done, tip = VGroup(), VMobject(**style)
+        dot = Dot(self.at(w[:1])[0], radius=0.08, fill_color=WHITE)
+
+        def now():
+            return int(round(t.get_value() / dt))
+
+        # each its own updater: manim draws a mobject without one as static
+        def finish(g):
+            while (len(g) + 1) * per <= now():
+                a = len(g) * per
+                g.add(VMobject(**style).set_points(self.path(w[a:a + per + 1])))
+
+        def grow(m):
+            k, a = now(), (now() // per) * per
+            m.set_points(self.path(w[a:k + 1]) if k > a else np.zeros((0, 3)))
+
+        def follow(m):
+            m.move_to(self.at(w[now():now() + 1])[0])
+
+        number = DecimalNumber(0, num_decimal_places=1, font_size=48)
+        formula = Tex(r'\zeta\left(\frac{1}{2} + it\right), \quad t = ', font_size=48)
+        card = label_box(VGroup(formula, number.copy()).arrange(RIGHT, buff=0.15))
+        spot = card[1][1]
+        number.move_to(spot.get_left(), LEFT)
+        number.add_updater(lambda m: m.set_value(t.get_value()).move_to(
+            spot.get_left(), LEFT))
+        card[1].remove(spot)
+
+        self.play(FadeOut(before), FadeIn(card), FadeIn(number), FadeIn(dot), run_time=1.0)
+        for m, f in ((done, finish), (tip, grow), (dot, follow)):
+            m.add_updater(f)
+        self.add(done, tip, dot)
+        self.play(t.animate.set_value(self.T_END), run_time=self.TRACE, rate_func=linear)
+        for m in (done, tip, dot, number):
+            m.clear_updaters()
+
+
+def prime_powers(top):
+    """[(p^k, log p)] for every prime power up to *top*, in order."""
+    out = []
+    for n in range(2, int(top) + 1):
+        p = next(d for d in range(2, n + 1) if n % d == 0)       # smallest factor
+        m = n
+        while m % p == 0:
+            m //= p
+        if m == 1:
+            out.append((n, math.log(p)))
+    return out
+
+
+class PrimeCounting(Scene):
+    """
+    pi(x), the number of primes up to x, a staircase with a step of 1 at
+    every prime; then Chebyshev's psi(x), with a step of log p at every prime
+    power p^k, which grows like x. Riemann's explicit formula writes psi(x)
+    with the zeros rho = 1/2 + i gamma of zeta:
+
+        psi(x) = x - sum over rho of x^rho / rho - log 2 pi - 1/2 log(1 - x^-2)
+
+    Taking the zeros in pairs rho, conj(rho) (each pair adds 2 Re(x^rho / rho)),
+    the sum over the first N pairs is a smooth curve that bends towards the
+    staircase as N grows from 0 to ZEROS.
+    """
+
+    X_END = 33.0
+    WIDTH, HEIGHT = 12.0, 5.6       # of the plot, manim units
+    ORIGIN = np.array([-6.2, -3.1, 0.0])
+    ZEROS = 100                     # pairs of zeros at the end
+    GOLD, BLUE, TEAL = '#e3b341', '#4f86c6', '#5fa3a0'
+
+    def construct(self):
+        xu = self.WIDTH / self.X_END
+        top = ValueTracker(11.0)        # y at the top of the plot
+
+        def at(x, y, ymax=None):
+            x, y = np.broadcast_arrays(np.asarray(x, float), np.asarray(y, float))
+            yu = self.HEIGHT / (ymax or top.get_value())
+            return np.stack([self.ORIGIN[0] + xu * x, self.ORIGIN[1] + yu * y,
+                             np.zeros(x.shape)], axis=-1)
+
+        faint = dict(color=GREY_A, stroke_width=2, stroke_opacity=0.45)
+
+        def tex(s, size=28):
+            return Tex(s, font_size=size).set_fill(GREY_A, opacity=0.45)
+        x_axis = VGroup(Arrow(at(0, 0), at(self.X_END + 1.2, 0), buff=0, **faint))
+        for k in range(5, 35, 5):
+            x_axis.add(Line(at(k, 0) + 0.07 * DOWN, at(k, 0) + 0.07 * UP, **faint),
+                       tex(str(k)).next_to(at(k, 0), DOWN, buff=0.2))
+        x_axis.add(tex('x', 40).next_to(at(self.X_END + 1.2, 0), DR, buff=0.08))
+
+        def y_axis(ymax, step):
+            out = VGroup(Arrow(at(0, 0), at(0, 0) + (self.HEIGHT + 0.5) * UP, buff=0, **faint))
+            for k in range(step, ymax + 1, step):
+                p = at(0, k, ymax)
+                out.add(Line(p + 0.07 * LEFT, p + 0.07 * RIGHT, **faint),
+                        tex(str(k)).next_to(p, LEFT, buff=0.15))
+            return out
+        y_big = y_axis(33, 5)
+        y_small = y_axis(11, 2)
+
+        def staircase(jumps):
+            """(x, y) corners of the step function with these (x, jump)."""
+            xs, ys, y = [0.0], [0.0], 0.0
+            for x, h in jumps:
+                xs += [x, x]
+                ys += [y, y + h]
+                y += h
+            return np.array(xs), np.array(ys)
+
+        def drawn(corners, color, upto):
+            """The staircase up to x = upto(), as a VMobject kept up to date."""
+            xs, ys = corners
+
+            def update(m):
+                end = upto()
+                n = np.searchsorted(xs, end, side='right')
+                px, py = np.append(xs[:n], end), np.append(ys[:n], ys[n - 1])
+                if end > 0:
+                    m.set_points_as_corners(at(px, py))
+                else:
+                    m.set_points(np.zeros((0, 3)))
+            m = VMobject(stroke_color=color, stroke_width=6)
+            update(m)
+            m.add_updater(update)
+            return m
+
+        # pi(x)
+        primes = [(p, 1.0) for p in range(2, 34) if all(p % d for d in range(2, p))]
+        reach = ValueTracker(0.0)
+        pi_curve = drawn(staircase(primes), self.TEAL, reach.get_value)
+        card = label_box(Tex(r'\pi(x) = \#\{\, p \le x : p \ \mathrm{prime} \,\}'))
+        self.add(x_axis, y_small, pi_curve)
+        self.play(FadeIn(card), run_time=0.6)
+        self.play(reach.animate.set_value(self.X_END), run_time=3.0, rate_func=linear)
+        self.wait(0.6)
+
+        # the y axis to 33, pi(x) squashed with it
+        self.play(top.animate.set_value(33.0), FadeOut(y_small), FadeIn(y_big), run_time=1.5)
+
+        # psi(x)
+        reach2 = ValueTracker(0.0)
+        psi_corners = staircase(prime_powers(self.X_END))
+        psi_curve = drawn(psi_corners, self.GOLD, reach2.get_value)
+        psi_card = label_box(Tex(r'\psi(x) = \sum_{p^{k} \le x} \log p'))
+        self.add(psi_curve)
+        self.play(FadeOut(card), FadeIn(psi_card), run_time=0.8)
+        self.play(reach2.animate.set_value(self.X_END), run_time=3.0, rate_func=linear)
+
+        # the step of log 13 at 13, marked
+        below = sum(h for x, h in prime_powers(12))
+        a, b = at(13.0, below)[()], at(13.0, below + math.log(13))[()]
+        bracket = VMobject(stroke_color=WHITE, stroke_width=3).set_points_as_corners(
+            [a + 0.1 * RIGHT, a + 0.2 * RIGHT, b + 0.2 * RIGHT, b + 0.1 * RIGHT])
+        note = Tex(r'\log 13', font_size=34).next_to(bracket, RIGHT, buff=0.12)
+        self.play(FadeIn(bracket), FadeIn(note), run_time=0.8)
+        self.wait(1.2)
+        self.play(FadeOut(bracket), FadeOut(note), run_time=0.6)
+
+        # Riemann's explicit formula, with more and more zeros
+        gamma = zeta_zeros(self.ZEROS)
+        rho = 0.5 + 1j * gamma
+        # a dozen points per wiggle of the last zero's x^rho, everywhere: no more,
+        # every corner here can become an actor
+        xs = np.geomspace(1.1, self.X_END, 1500)
+        with np.errstate(all='ignore'):
+            base = xs - np.log(2 * PI) - 0.5 * np.log(1 - xs ** -2.0)
+            terms = 2 * (np.exp(np.log(xs)[:, None] * rho[None, :]) / rho[None, :]).real
+        count, reach3 = ValueTracker(0.0), ValueTracker(1.1)
+
+        def explicit(m):
+            n = count.get_value()
+            k = int(n)
+            weight = np.zeros(self.ZEROS)
+            weight[:k] = 1.0
+            if k < self.ZEROS:
+                weight[k] = n - k
+            ys = base - terms @ weight
+            shown = xs <= reach3.get_value()
+            if shown.sum() < 2:
+                m.set_points(np.zeros((0, 3)))
+            else:
+                m.set_points_as_corners(at(xs[shown], ys[shown]))
+        formula = VMobject(stroke_color=self.BLUE, stroke_width=6)
+        explicit(formula)
+        formula.add_updater(explicit)
+
+        pairs = Integer(0, font_size=40)
+        f_tex = Tex(r'\psi(x) \approx x - \sum_{\rho} \frac{x^{\rho}}{\rho}'
+                    r' - \log 2\pi - \frac{1}{2} \log\left(1 - x^{-2}\right)', font_size=40)
+        n_tex = Tex(r'\mathrm{pairs\ of\ zeros\ } \frac{1}{2} \pm i\gamma :', font_size=34)
+        lines = VGroup(f_tex, VGroup(n_tex, pairs.copy()).arrange(RIGHT, buff=0.15))
+        lines.arrange(DOWN, aligned_edge=LEFT, buff=0.25)
+        f_card = label_box(lines)
+        spot = f_card[1][1][1]
+        pairs.move_to(spot.get_left(), LEFT)
+        f_card[1][1].remove(spot)
+        pairs.add_updater(lambda m: m.set_value(int(count.get_value())).move_to(
+            spot.get_left(), LEFT))
+
+        self.add(formula)
+        self.play(FadeOut(psi_card), FadeIn(f_card), FadeIn(pairs), run_time=0.8)
+        self.play(reach3.animate.set_value(self.X_END), run_time=2.0, rate_func=linear)
+        self.wait(0.5)
+        self.play(count.animate.set_value(self.ZEROS), run_time=10.0,
+                  rate_func=lambda u: smooth(u) ** 1.5)
+        formula.clear_updaters()
+        pairs.clear_updaters()
+        self.wait(2.0)

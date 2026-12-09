@@ -10,6 +10,8 @@ Toggle with G (bound in main.py). While on:
   * LMB on empty space deselects
   * Ctrl+Z undoes the last drag (move / rotate / scale / bbox resize);
     Ctrl+Y or Ctrl+Shift+Z redoes it. History survives toggling the mode.
+  * a click on any part of a table (PyActorTable) selects the whole table:
+    its root, which moves and turns it (no scale handles)
 Toggling off destroys the gizmo and restores the previous cursor state.
 
 Usage (main.py):
@@ -18,6 +20,7 @@ Usage (main.py):
     self.input.bind_press("G", self.gizmo_mode.toggle)
 """
 
+import sys
 import time
 import unreal_engine as ue
 from unreal_engine.enums import ECollisionChannel, EComponentMobility
@@ -131,6 +134,58 @@ class TransformHistory:
         self.undo_stack.clear()
         self.redo_stack.clear()
 
+    def shift_pivot(self, actor, offset, rotate):
+        """*actor*'s pivot moved by *offset* in its own frame (it moved and
+        its content didn't): move its recorded locations the same way, so
+        undo / redo still put the content back where it was.
+        rotate(rotation, offset) -> the world offset (x, y, z)."""
+        def moved(t):
+            (x, y, z), rot, scl = t
+            dx, dy, dz = rotate(rot, offset)
+            return (x + dx, y + dy, z + dz), rot, scl
+
+        for stack in (self.undo_stack, self.redo_stack):
+            for i, (a, before, after) in enumerate(stack):
+                if a == actor:
+                    stack[i] = (a, moved(before), moved(after))
+
+
+# Tables: a hit on any of a table's actors stands for its root
+def _table_root(actor):
+    module = sys.modules.get('ue_math.nd_table.unreal_integration')
+    if module is None or actor is None:
+        return None
+    try:
+        return module.table_root_of(actor)
+    except Exception:
+        return None
+
+
+def _resolve_hit(actor):
+    root = _table_root(actor)
+    return actor if root is None else root
+
+
+def _center_table_pivot(root, history):
+    """Put a table's root (the gizmo's pivot) at the table's middle; its
+    recorded undo steps follow."""
+    module = sys.modules.get('ue_math.nd_table.unreal_integration')
+    renderer = module.renderer_of_root(root) if module is not None else None
+    if renderer is None:
+        return
+    try:
+        shift = renderer.center_pivot()
+    except Exception as e:
+        _log(f"could not center the table's pivot: {e}")
+        return
+    if shift is None:
+        return
+
+    def rotate(rot, offset):
+        return tuple(module.rotation_matrix(*rot) @ offset)
+
+    history.shift_pivot(root, shift, rotate)
+
 
 class GizmoEditMode:
     active = None               # the one that is enabled
@@ -173,13 +228,16 @@ class GizmoEditMode:
         self._ensure_controller()
         _log("ON — click an actor to attach the gizmo (G to exit)")
 
-    def disable(self):
+    def disable(self, restore_cursor=True):
+        """restore_cursor=False leaves the cursor as it is (the caller
+        handles it, e.g. Esc in main.py hiding it with the focus click)."""
         if not self.enabled:
             return
         self.enabled = False
         GizmoEditMode.active = None
         self.deselect()
-        if not self._cursor_was_visible and getattr(self.input, '_cursor_visible', False):
+        if (restore_cursor and not self._cursor_was_visible
+                and getattr(self.input, '_cursor_visible', False)):
             self.input.show_cursor(False)
         _log("OFF")
 
@@ -195,6 +253,8 @@ class GizmoEditMode:
             self._controller.setup(
                 uobject=self.uobject, input_manager=None, target=None,
                 handles={}, piece_offsets={}, bind_input=False)
+            # A click on a table cell grabs the table
+            self._controller.set_resolver(_resolve_hit)
         except Exception as e:
             _log(f"could not spawn GizmoController: {e}")
             self._controller = None
@@ -205,7 +265,7 @@ class GizmoEditMode:
             hit = self.uobject.get_hit_result_under_cursor(ECollisionChannel.ECC_Visibility)
         except Exception:
             return None
-        return hit.actor if hit else None
+        return _resolve_hit(hit.actor) if hit else None
 
     def _is_selectable(self, actor):
         if actor is None:
@@ -225,7 +285,7 @@ class GizmoEditMode:
         return True
 
     def select(self, actor):
-        from gizmo import build_gizmo, gizmo_size_for
+        from gizmo import build_gizmo
         self.deselect()
         self._ensure_controller()
 
@@ -238,11 +298,18 @@ class GizmoEditMode:
             _log(f"SetMobility failed on {actor.get_name()}: {e}")
 
         self.target = actor
-        self._gizmo = build_gizmo(actor, size=gizmo_size_for(actor))
+        is_table = _table_root(actor) is not None
+        if is_table:            # the gizmo sits and turns at its middle
+            _center_table_pivot(actor, self.history)
+        # Built at size 1; GizmoController rescales it every tick to a
+        # constant on-screen size (see pyactor_gizmo.gizmo_screen_size).
+        # A table is laid out by its cell sizes: moved and turned, not scaled.
+        self._gizmo = build_gizmo(actor, scale_handles=not is_table)
         if self._controller is not None:
             self._controller.retarget(
                 actor, self._gizmo['handles'],
-                self._gizmo['piece_offsets'], self._gizmo['bbox_dynamic'])
+                self._gizmo['piece_offsets'], self._gizmo['bbox_dynamic'],
+                base_size=self._gizmo['size'])
         _log(f"selected {actor.get_name()}")
 
     def deselect(self):
@@ -263,10 +330,25 @@ class GizmoEditMode:
             return
         if time.monotonic() - self._enabled_at < _ENABLE_GRACE_S:
             return
-        actor = self._pick_under_cursor()
+        try:  # the cursor toggle's viewport-focus click (M / Esc)
+            from actors.pyactor_global_click import PyActorGlobalClick
+            if PyActorGlobalClick.is_synthetic_click():
+                return
+        except Exception:
+            pass
+        # A gizmo handle under the cursor wins even when the target or
+        # another actor is in front of it (always the case up close, where
+        # the screen-sized gizmo sits inside the target).
+        on_handle = False
+        if self._controller is not None:
+            try:
+                on_handle = self._controller.pick_handle() is not None
+            except Exception:
+                on_handle = False
+        actor = None if on_handle else self._pick_under_cursor()
 
         # Clicked the gizmo or the selected actor → let the controller drag.
-        if self._controller is not None and self._controller.owns(actor):
+        if self._controller is not None and (on_handle or self._controller.owns(actor)):
             self._capture_before()
             self._controller._press()
             return

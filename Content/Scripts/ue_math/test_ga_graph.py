@@ -526,6 +526,31 @@ class MoreGanjaExamples(unittest.TestCase):
                              else 'reflection in a ' + name)
             self.assertGreater(sum(len(p.pts) for p in pr if p.kind == 'cloud'), 60, name)
 
+    def test_circular_spline_is_smooth(self):
+        for seed in range(5):
+            alg, subjects, opts = ga_graph.pga3d_circular_spline(seed=seed)
+            scene = subjects[0]
+            pr, warnings = build_scene(alg, *subjects, **opts)
+            self.assertEqual(warnings, [])
+            kinds = [p.kind for p in pr]
+            self.assertEqual((kinds.count('point'), kinds.count('text'),
+                              kinds.count('segment')), (6, 5, 4 * 63))
+            xy = lambda P: np.array([-(P / P.e123).e023, (P / P.e123).e013])
+            arcs = [x for x in scene() if isinstance(x, list)]
+            arcs = [[xy(a) for a, _ in arcs[i:i + 63]] + [xy(arcs[i + 62][1])]
+                    for i in range(0, len(arcs), 63)]
+            p = [xy(q) for q in scene.points]
+            heading = p[0] - xy(scene.seed)               # leaves p0 away from c0
+            for i, arc in enumerate(arcs):
+                np.testing.assert_allclose(arc[0], p[i], atol=1e-9)
+                np.testing.assert_allclose(arc[-1], p[i + 1], atol=1e-9)
+                r = [np.linalg.norm(a - b) for a, b in zip(arc, arc[1:])]
+                self.assertLess(max(r) - min(r), 1e-9)    # evenly along a circle
+                out = arc[1] - arc[0]
+                cos = out @ heading / np.linalg.norm(out) / np.linalg.norm(heading)
+                self.assertGreater(cos, 0.99, f'seed {seed} arc {i}')
+                heading = arc[-1] - arc[-2]
+
     def test_point_array_fast_path_matches(self):
         pts = np.random.default_rng(1).random((3, 20))
         cloud = up(C3, *pts)

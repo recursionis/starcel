@@ -176,6 +176,31 @@ def _camera_axes(pc):
             _arr(KismetMathLibrary.GetUpVector(rotation)))
 
 
+# A table's layout space and the world differ once its root is moved or
+# turned (see unreal_integration). Renderers without one: the identity.
+
+def _layout_ray(r, origin, direction):
+    if hasattr(r, 'ray_to_layout'):
+        return r.ray_to_layout(origin, direction)
+    return _arr(origin), _arr(direction)
+
+
+def _layout_camera(r, camera):
+    if camera is None or not hasattr(r, 'to_layout'):
+        return camera
+    loc, forward, up = camera
+    return (r.to_layout(loc, real=True), r.dir_to_layout(forward),
+            r.dir_to_layout(up))
+
+
+def _to_layout(r, point):
+    return r.to_layout(point) if hasattr(r, 'to_layout') else _arr(point)
+
+
+def _dir_to_world(r, d):
+    return r.dir_to_world(d) if hasattr(r, 'dir_to_world') else _arr(d)
+
+
 def _set_cursor(pc, cursor):
     try:
         pc.set_property('CurrentMouseCursor', cursor)
@@ -236,6 +261,8 @@ class GridlineResizeController:
     def pick(self, origin, direction):
         """(rank, line index, (angle, distance)) of the line at a ray, or None."""
         r = self.renderer
+        # The lines are in layout space (the table may be moved / turned)
+        origin, direction = _layout_ray(r, origin, direction)
         if self._arrays is None:
             index = [i for i, s in enumerate(r.gridline_segments) if s['meta']]
             starts = np.array([_arr(r.gridline_segments[i]['start'])
@@ -248,7 +275,7 @@ class GridlineResizeController:
             return None
 
         # What UE's origin rebasing moved the actor by since they were drawn
-        starts = starts + (_arr(r.gridline_actors[0].get_actor_location())
+        starts = starts + (_to_layout(r, r.gridline_actors[0].get_actor_location())
                            - _arr(r._gridline_drawn_at))
 
         # Closest points of the ray (origin + t d) and of each line (start + s u)
@@ -297,10 +324,10 @@ class GridlineResizeController:
         return actor == pc.get_controlled_pawn()
 
     def cursor(self, line):
-        d = self._meta(line)['direction']
-        if abs(d.z) > 0.5:
+        d = _dir_to_world(self.renderer, self._meta(line)['direction'])
+        if abs(d[2]) > 0.5:
             return EMouseCursor.ResizeUpDown
-        if abs(d.y) > 0.5:
+        if abs(d[1]) > 0.5:
             return EMouseCursor.ResizeLeftRight
         return EMouseCursor.CardinalCross
 
@@ -326,6 +353,8 @@ class GridlineResizeController:
 
     def start(self, line, ray, distance, camera):
         r = self.renderer
+        ray = _layout_ray(r, *ray)
+        camera = _layout_camera(r, camera)
         meta = self._meta(line)
         axis, index = meta['axis'], meta['resize_target_index']
         direction = _arr(meta['direction'])
@@ -350,6 +379,7 @@ class GridlineResizeController:
 
     def drag(self, origin, direction):
         g = self._drag
+        origin, direction = _layout_ray(self.renderer, origin, direction)
         hit = _on_plane(g['hit'], g['normal'], origin, direction)
         if hit is None:
             return

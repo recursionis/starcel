@@ -55,6 +55,7 @@ except ImportError:                 # outside Unreal (tests)
 PICK_TOLERANCE_PX = 6.0
 STICKY_TOLERANCE_PX = 14.0
 DEBUG_CLICKS = True
+DEBUG_MISS_PX = 40.0    # log a click that picked nothing only this close to a sphere
 
 # A play sphere's colour (linear) for each state of what it plays
 COLORS = {
@@ -328,11 +329,14 @@ def _log(message, warning=False):
 def _log_click(hovered, debug):
     if not DEBUG_CLICKS:
         return
-    if debug is None:
-        _log('sphere_buttons click: cursor hidden or mouse position unavailable')
+    if debug is None:       # cursor hidden (mouse look): no sphere to click
         return
     mx, my, view, ranked = debug
     top = sorted(ranked, key=lambda t: t[0])[:3]
+    # Every LMB press comes through here (text, tables, the gizmo...): a
+    # click far from any sphere wasn't meant for one, so don't log it.
+    if hovered is None and (not top or top[0][0] > DEBUG_MISS_PX):
+        return
     near = ', '.join(f'{t.name()} gap={g:.0f}px r={r:.0f}px'
                      for g, t, r in top)
     _log(f'sphere_buttons click: mouse=({mx:.0f},{my:.0f}) '

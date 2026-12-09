@@ -201,6 +201,59 @@ def _exec_console(cmd):
 
 # Format conversion utilities
 
+# Remote media (http/https URLs to image / video files)
+
+URL_MEDIA_CACHE = os.path.join(tempfile.gettempdir(), 'starcel_url_media')
+_URL_USER_AGENT = 'Starcel/1.0 (Unreal Engine media fetch)'
+
+
+def _is_url(s):
+    return isinstance(s, str) and s.strip().lower().startswith(
+        ('http://', 'https://', 'www.'))
+
+
+def _url_ext(url):
+    """Lower-case file extension of a URL's path ('' if none); ignores
+    ?query and #fragment, e.g. '.../cat.jpg?w=500' -> '.jpg'."""
+    from urllib.parse import urlsplit, unquote
+    u = url.strip()
+    if '://' not in u:
+        u = 'https://' + u
+    return os.path.splitext(unquote(urlsplit(u).path))[1].lower()
+
+
+def _download_url(url):
+    """Download *url* into URL_MEDIA_CACHE (keeps the URL's extension) and
+    return the local path. Repeat calls for the same URL reuse the file.
+    Returns *url* unchanged (and logs) if the download fails."""
+    import hashlib
+    import shutil
+    import urllib.request
+    url = url.strip()
+    if '://' not in url:
+        url = 'https://' + url
+    os.makedirs(URL_MEDIA_CACHE, exist_ok=True)
+    name = hashlib.sha1(url.encode('utf-8')).hexdigest()[:16] + _url_ext(url)
+    dest = os.path.join(URL_MEDIA_CACHE, name)
+    if os.path.isfile(dest) and os.path.getsize(dest) > 0:
+        return dest
+    part = dest + '.part'
+    try:
+        req = urllib.request.Request(url, headers={'User-Agent': _URL_USER_AGENT})
+        with urllib.request.urlopen(req, timeout=30) as resp, open(part, 'wb') as f:
+            shutil.copyfileobj(resp, f, 1 << 20)
+        os.replace(part, dest)
+        ue.log(f'_download_url: {url} -> {dest} ({os.path.getsize(dest)} bytes)')
+        return dest
+    except Exception as e:
+        ue.log_warning(f'_download_url: failed to download "{url}": {e}')
+        try:
+            os.remove(part)
+        except OSError:
+            pass
+        return url
+
+
 # Image conversion
 
 IMAGE_NATIVE = {'.png', '.jpg', '.jpeg', '.bmp', '.tga', '.tiff', '.exr', '.hdr'}
@@ -210,7 +263,10 @@ def _ensure_image(path):
     """
     Return *path* unchanged if natively supported by UE.
     Otherwise convert to a temp PNG via Pillow and return that path.
+    http(s) URLs are downloaded first.
     """
+    if _is_url(path):
+        path = _download_url(path)
     ext = os.path.splitext(path)[1].lower()
     if ext in IMAGE_NATIVE:
         return path
@@ -237,7 +293,10 @@ def _ensure_video(path):
     """
     Return *path* unchanged if natively supported.
     Otherwise convert to a temp MP4 via ffmpeg.
+    http(s) URLs are downloaded first.
     """
+    if _is_url(path):
+        path = _download_url(path)
     ext = os.path.splitext(path)[1].lower()
     if ext in VIDEO_NATIVE:
         return path
@@ -993,6 +1052,115 @@ def spawn_gltf_runtime(path, location=None, rotation=None, scale=None,
     except Exception:
         pass
 
+    return actor
+
+
+# spawn_fbx_runtime — runtime FBX loading via the glTFRuntimeFBX plugin
+
+def spawn_fbx_runtime(path, location=None, rotation=None, scale=None,
+                      collision=False, quiet=False):
+    """
+    Spawn an .fbx file at runtime via the glTFRuntimeFBX plugin (ufbx parser:
+    static + skeletal meshes, hierarchy, animations, morph targets).
+
+    The plugin needs glTFRuntime 20240427 or newer and a C++ rebuild. Until
+    its classes exist this returns None (logged unless *quiet*), and
+    spawn_mesh_file falls back to the assimp → .glb → glTFRuntime path.
+
+    The file is loaded in glTFRuntime's 'Blob' mode (no glTF parsing) and the
+    asset handed to AglTFRuntimeFBXAssetActor before BeginPlay, which builds
+    the components and plays the default animation.
+    """
+    def _warn(msg):
+        if not quiet:
+            ue.log_warning(f'spawn_fbx_runtime: {msg}')
+
+    try:
+        from unreal_engine.classes import (
+            glTFRuntimeFunctionLibrary, glTFRuntimeFBXAssetActor,
+        )
+        from unreal_engine.structs import glTFRuntimeConfig
+    except ImportError as e:
+        _warn(f'glTFRuntimeFBX classes unavailable ({e}) — the plugin is not '
+              'built (it needs glTFRuntime 20240427+).')
+        return None
+
+    file_path = os.path.abspath(path)
+    if not os.path.isfile(file_path):
+        _warn(f'file not found: "{file_path}"')
+        return None
+
+    config = glTFRuntimeConfig()
+    config.bAsBlob = True
+    lib = ue.new_object(glTFRuntimeFunctionLibrary)
+    try:
+        asset = lib.call_function(
+            'glTFLoadAssetFromFilename', file_path, False, config)
+    except Exception as e:
+        _warn(f'load failed: {e}')
+        return None
+    if asset is None:
+        _warn(f'glTFLoadAssetFromFilename returned None for "{file_path}"')
+        return None
+
+    loc = location if location is not None else FVector(0, 0, 0)
+    rot = rotation if rotation is not None else FRotator(0, 0, 0)
+    extra = {}
+    if collision:
+        from unreal_engine.structs import glTFRuntimeStaticMeshConfig
+        mesh_config = glTFRuntimeStaticMeshConfig()
+        mesh_config.bBuildComplexCollision = True
+        mesh_config.CollisionComplexity = 3      # CTF_UseComplexAsSimple
+        extra['StaticMeshConfig'] = mesh_config
+
+    actor = _get_world().actor_spawn(
+        glTFRuntimeFBXAssetActor, loc, rot, Asset=asset, **extra)
+    if actor is None:
+        _warn('actor_spawn failed.')
+        return None
+    if scale is not None:
+        actor.set_actor_transform(FTransform(loc, rot, scale))
+    try:
+        actor.set_actor_label(os.path.basename(path))
+    except Exception:
+        pass
+    return actor
+
+
+# spawn_mesh_file — any 3-D model file at runtime (what spawn() uses)
+
+def spawn_mesh_file(path, location=None, rotation=None, scale=None,
+                    collision=False):
+    """
+    Spawn a 3-D model file at runtime — no editor import, no .uasset.
+
+      .glb .gltf      → glTFRuntime directly
+      .fbx            → glTFRuntimeFBX plugin when it is built, else as below
+      .fbx .obj .dae .3ds .ply .stl .blend .dxf .x3d .off
+                      → assimp (RuntimeMeshLoader) → cached .glb → glTFRuntime
+
+    Returns the actor, or None (reason in the log).
+    """
+    import mesh_convert
+
+    if os.path.splitext(path)[1].lower() == '.fbx':
+        actor = spawn_fbx_runtime(path, location, rotation, scale,
+                                  collision=collision, quiet=True)
+        if actor is not None:
+            return actor
+
+    try:
+        glb = mesh_convert.to_glb(path)
+    except Exception as e:
+        ue.log_warning(f'spawn_mesh_file: cannot convert "{path}": {e}')
+        return None
+    actor = spawn_gltf_runtime(glb, location, rotation, scale,
+                               collision=collision)
+    if actor is not None:
+        try:
+            actor.set_actor_label(os.path.basename(path))
+        except Exception:
+            pass
     return actor
 
 
@@ -2739,7 +2907,12 @@ def _detect_type(path_or_name):
     if lower in SHELL_KEYWORDS:   return 'shell'
     if lower in LATEX_KEYWORDS:   return 'latex'
     if lower in BROWSER_KEYWORDS: return 'browser'
-    if lower.startswith(URL_PREFIXES): return 'browser'
+    if lower.startswith(URL_PREFIXES):
+        # a link to an image / video file spawns that media, else a browser
+        url_ext = _url_ext(lower)
+        if url_ext in IMAGE_EXTS: return 'image'
+        if url_ext in VIDEO_EXTS: return 'video'
+        return 'browser'
     if lower.endswith(TABLE_EXTS): return 'table'
     ext = os.path.splitext(lower)[1]
     if ext in IMAGE_EXTS:         return 'image'
@@ -2835,16 +3008,23 @@ def spawn(
     --------------
     image       .png .jpg .tga .exr .webp .gif .psd …  (auto-converts to PNG)
     video       .mp4 .avi .mov .mkv .webm …             (auto-converts to MP4)
+                Either may be an http(s) URL to the file; it is downloaded
+                (cached in %TEMP%/starcel_url_media) and spawned.
     sound       .wav .mp3 .ogg  or  UE asset path
     obj         .fbx .obj .glb .gltf .dae .ply .stl .blend .3ds …
-                                                         (auto-converts to FBX)
+                (loaded at runtime by spawn_mesh_file; editor import via
+                 spawn_obj only if that fails)
     primitive   'cube' 'sphere' 'cylinder' 'cone' 'plane'
     camera      'camera' 'cam' 'cine'       (CineCameraActor — view target only)
     camera_pawn 'camera_pawn' 'flycam'      (DefaultPawn + CineCameraComponent,
                                              possessable and flyable)
     earth       'earth' 'globe' 'cesium'  (Cesium globe via BP_CesiumEarth)
     browser     'browser' 'web_browser' 'internet_browser' 'web', or any
-                'http(s)://…' / 'www.…' string  (BP_WebBrowser; url=)
+                'http(s)://…' / 'www.…' string that isn't an image/video
+                file link  (BP_WebBrowser; url=)
+    table       an nd_table Table object, a .zarr / .zarr.zip file, or
+                'table' with table_data=  (PyActorTable; name= registers it
+                for formulas, e.g. =name.A1)
     blueprint   '/Game/…' UE content path
     class       pass uclass= parameter
 
@@ -2871,6 +3051,18 @@ def spawn(
     actor
     None                                  for immediate sound playback
     """
+    if not isinstance(path_or_type, str):
+        # spawn(table): an nd_table Table object, e.g. constants.combinator_table()
+        from ue_math.nd_table.ndtable import Table
+        if isinstance(path_or_type, Table):
+            table_data, path_or_type = path_or_type, 'table'
+            type = type or 'table'
+
+    if location is None:
+        # Run from a Text3D cell: spawn at that cell (None elsewhere)
+        import cell_context
+        location = cell_context.spawn_location()
+
     detected = type if type else _detect_type(path_or_type)
 
     if detected is None:
@@ -2900,8 +3092,17 @@ def spawn(
         )
 
     elif detected == 'obj':
-        return spawn_obj(path_or_type, location, rotation, scale,
-                         import_path=import_path)
+        actor = spawn_mesh_file(path_or_type, location, rotation, scale)
+        if actor is None:
+            # Editor-only fallback: import as a .uasset under import_path
+            ue.log(f'spawn: runtime load failed for "{path_or_type}", '
+                   'trying editor import (spawn_obj)')
+            try:
+                actor = spawn_obj(path_or_type, location, rotation, scale,
+                                  import_path=import_path)
+            except Exception as e:
+                ue.log_warning(f'spawn: spawn_obj failed: {e}')
+        return actor
 
     elif detected == 'primitive':
         ptype = primitive_type or path_or_type.lower()
@@ -2952,20 +3153,17 @@ def spawn(
 
     elif detected == 'table':
         if table_data is None and path_or_type.lower().endswith(TABLE_EXTS):
-            return spawn_table_actor(path_or_type, location=location,
-                                     rotation=rotation,
-                                     orientation=orientation,
-                                     render_gridlines=render_gridlines,
-                                     render_text=render_text,
-                                     cell_spacing=cell_spacing)
+            table_data = path_or_type
         if table_data is None:
             ue.log_warning('spawn: type="table" requires table_data= parameter.')
             return None
-        return spawn_table(table_data, location=location,
-                           orientation=orientation,
-                           render_gridlines=render_gridlines,
-                           render_text=render_text,
-                           cell_spacing=cell_spacing)
+        return spawn_table_actor(table_data, location=location,
+                                 rotation=rotation,
+                                 orientation=orientation,
+                                 render_gridlines=render_gridlines,
+                                 render_text=render_text,
+                                 cell_spacing=cell_spacing,
+                                 name=name)
 
     elif detected == 'sysmon':
         return spawn_system_monitor(location, rotation, scale)
@@ -3117,6 +3315,8 @@ def spawn(
 # # Web browser (BP_WebBrowser)
 # web = spawn('browser', url='https://starcel.net', location=FVector(0, 0, 200))
 # web = spawn('https://www.wikipedia.org')       # URL string -> browser
+# img = spawn('https://upload.wikimedia.org/.../cat.jpg')  # image URL -> picture
+# vid = spawn('https://example.com/clip.mp4')    # video URL -> video plane
 # web_browser_load_url(web, 'news.ycombinator.com')
 #
 # # Blueprint

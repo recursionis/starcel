@@ -4,9 +4,13 @@ Offline tests of note_graph (no Unreal): reading a vault's links and the
 
     python -m system_tools.test_note_graph
 """
+import math
 import os
+import sys
+import types
 import tempfile
 import unittest
+from unittest import mock
 
 import numpy as np
 
@@ -88,6 +92,148 @@ class Layout(unittest.TestCase):
     def test_tiny(self):
         self.assertEqual(ng.layout_3d(0, []).shape, (0, 3))
         self.assertTrue(np.allclose(ng.layout_3d(1, []), 0))
+
+
+class _V:
+    def __init__(self, x=0.0, y=0.0, z=0.0):
+        self.x, self.y, self.z = float(x), float(y), float(z)
+
+
+class _Rot:
+    def __init__(self, *a):
+        self.pitch = self.yaw = self.roll = 0.0
+
+
+class _Kismet:
+    @staticmethod
+    def FindLookAtRotation(a, b):
+        r = _Rot()
+        d = (b.x - a.x, b.y - a.y, b.z - a.z)
+        r.yaw = math.degrees(math.atan2(d[1], d[0]))
+        r.pitch = math.degrees(math.atan2(d[2], math.hypot(d[0], d[1])))
+        return r
+
+
+class _Comp:
+    def __init__(self):
+        self.moves = {}
+
+    def UpdateInstanceTransform(self, n, t, world, dirty, teleport):
+        self.moves[n] = t
+
+
+class _Label:
+    def __init__(self):
+        self.at = None
+
+    def set_actor_location(self, v):
+        self.at = (v.x, v.y, v.z)
+
+
+def _fake_unreal():
+    ue = types.ModuleType('unreal_engine')
+    ue.FVector, ue.FRotator = _V, _Rot
+    ue.FTransform = lambda loc, rot, scale: (loc, rot, scale)
+    classes = types.ModuleType('unreal_engine.classes')
+    classes.KismetMathLibrary = _Kismet
+    ue.classes = classes
+    return {'unreal_engine': ue, 'unreal_engine.classes': classes}
+
+
+class Interaction(unittest.TestCase):
+    """The mouse, against a graph 'spawned' into fake components. The camera
+    is at (-2000, 0, 0) looking along +X."""
+
+    CAM = np.array([-2000.0, 0, 0])
+    FWD = np.array([1.0, 0, 0])
+
+    def setUp(self):
+        patcher = mock.patch.dict(sys.modules, _fake_unreal())
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        v = ng.read_vault(_vault({'A.md': '[[B]] [[C]]', 'B.md': '', 'C.md': '[[B]]'}))
+        self.g = g = ng.NoteGraph(v, size=500)
+        g.origin = np.array([0.0, 100, 50])
+        self.nodes, self.edges = _Comp(), _Comp()
+        g._nodes = [(self.nodes, i, types.SimpleNamespace()) for i in range(3)]
+        g._edges = [(self.edges, k, types.SimpleNamespace()) for k in range(3)]
+        g.label_actors = [_Label() for _ in range(3)]
+        self.opened = []
+        self.mouse = ng.Mouse()
+        self.mouse.OPEN = self.opened.append
+        self.a = v.names.index('A')
+
+    def ray_to(self, world_point):
+        d = np.asarray(world_point, float) - self.CAM
+        return self.CAM, d / np.linalg.norm(d), self.FWD
+
+    def at(self, i):
+        return self.g.positions[i] + self.g.origin
+
+    def step(self, target, down, now):
+        self.mouse.update([self.g], *self.ray_to(target), down=down, now=now)
+
+    def test_pick(self):
+        self.assertEqual(self.mouse.pick([self.g], *self.ray_to(self.at(self.a))),
+                         (self.g, self.a))
+        far = self.at(self.a) + [0, 0, 3000]
+        self.assertIsNone(self.mouse.pick([self.g], *self.ray_to(far)))
+
+    def test_hover_grows(self):
+        self.step(self.at(self.a), False, 0.0)
+        self.assertEqual(self.g.grown[self.a], ng.NoteGraph.GROW)
+        loc, _, scale = self.nodes.moves[self.a]
+        self.assertAlmostEqual(scale.x, self.g.radii[self.a] * ng.NoteGraph.GROW / 50)
+        self.step(self.at(self.a) + [0, 0, 3000], False, 0.1)
+        self.assertEqual(self.g.grown[self.a], 1.0)
+
+    def test_drag(self):
+        start = self.at(self.a).copy()
+        self.step(start, True, 0.0)                        # press on A
+        self.step(start + [0, 200, -100], True, 0.1)       # drag
+        moved = self.g.positions[self.a] + self.g.origin
+        # moved across the plane facing the camera, by the cursor's offset
+        self.assertTrue(np.allclose(moved, start + [0, 200, -100], atol=1e-6))
+        loc, _, _ = self.nodes.moves[self.a]
+        self.assertTrue(np.allclose([loc.x, loc.y, loc.z], self.g.positions[self.a]))
+        # both of A's links were redrawn to its new place
+        for k in self.g.links_at[self.a]:
+            i, j = self.g.vault.edges[k]
+            loc, rot, scale = self.edges.moves[k]
+            mid = (self.g.positions[i] + self.g.positions[j]) / 2
+            self.assertTrue(np.allclose([loc.x, loc.y, loc.z], mid))
+            length = np.linalg.norm(self.g.positions[i] - self.g.positions[j])
+            self.assertAlmostEqual(scale.z, length / 100)
+        label = np.array(self.g.label_actors[self.a].at)
+        self.assertTrue(np.allclose(label[:2], moved[:2]))
+        self.assertLess(label[2], moved[2])                # under its sphere
+        # released: further moves don't drag it
+        self.step(start + [0, 200, -100], False, 0.2)
+        self.step(start + [0, 900, 0], False, 0.3)
+        self.assertTrue(np.allclose(self.g.positions[self.a] + self.g.origin, moved))
+        self.assertEqual(self.opened, [])
+
+    def test_double_click_opens(self):
+        p = self.at(self.a)
+        for now, down in (0.0, True), (0.05, False), (0.2, True), (0.25, False):
+            self.step(p, down, now)
+        self.assertEqual(self.opened, [self.g.path(self.a)])
+        self.assertTrue(os.path.isfile(self.opened[0]))
+
+    def test_slow_clicks_dont_open(self):
+        p = self.at(self.a)
+        for now, down in (0.0, True), (0.05, False), (1.0, True), (1.05, False):
+            self.step(p, down, now)
+        self.assertEqual(self.opened, [])
+
+    def test_busy_press_is_not_ours(self):
+        p = self.at(self.a)
+        for now in (0.0, 0.2):
+            self.mouse.update([self.g], *self.ray_to(p), down=True, now=now, busy=True)
+            self.mouse.update([self.g], *self.ray_to(p), down=False, now=now + 0.05,
+                              busy=True)
+        self.assertIsNone(self.mouse.held)
+        self.assertEqual(self.opened, [])
 
 
 @unittest.skipUnless(os.path.isdir(ng.VAULT), 'the Recursion vault is not here')

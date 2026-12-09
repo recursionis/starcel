@@ -33,7 +33,7 @@ Default Y spans (full-suite layout — see ``_TEST_Y_SPAN``):
   math_examples  7500  (all ue_math_examples.py tests, 10-column grid in X/Y)
   swaptube       5400  (swaptube ports, ue_math_examples.py)
   manim          3000  (manim scenes, click the spheres; manim_render/examples.py)
-  ga_graph       6200  (the 10 ganja.js examples in ga_graph.py, stride 600)
+  ga_graph       6800  (the 11 ganja.js examples in ga_graph.py, stride 600)
   latex          2000  (formulas as solid 3D characters, click to edit)
   entity         1600  (Ursina-style Entity: shapes, colours, model file, text)
   change_background 200 (every background mode, then the one before)
@@ -398,7 +398,8 @@ _TEST_Y_SPAN = {
     'test_entity':         1600,   # 6 entities, 2 m apart from +1 m, duck at +10 m
     'test_change_background': 200, # nothing spawned, the sky changes
     'test_camera_settings': 2600,  # the camera settings table, columns along +Y
-    'test_ga_graph':       6200,   # 10 graphs, 600 stride from +300, each +-200 (+-400 at scale=2) -> +5900
+    'test_coroutines':    14000,   # 8 demos, ~1450 each + 250 gaps (demos.total_width)
+    'test_ga_graph':       6800,   # 11 graphs, 600 stride from +300, each +-200 (+-400 at scale=2) -> +6500
     'test_note_graph':     3000,   # vault graph centred at +1500, 95% of notes within 1200
     'test_file_explorer':  3500,   # 21 rows × 120 cell_spacing = 2520 actual
     'test_3d_table_resize': 2000,  # 3x3x3 cells (~300) + axis labels can extend past 1000
@@ -1791,7 +1792,8 @@ def test_ga_graph(base_y=0):
 
 def test_note_graph(base_y=0):
     """A sphere per note (#ED7E48, bigger the more links), a grey cylinder
-    per link, the note's name under its sphere. Skipped if the vault isn't on
+    per link, the note's name under its sphere. Drag a sphere to move it,
+    double click it to open the note in notepad. Skipped if the vault isn't on
     this machine."""
     from system_tools import note_graph as ng
     if not os.path.isdir(ng.VAULT):
@@ -1811,7 +1813,7 @@ def test_note_graph(base_y=0):
         problems.append(repr(e))
     extra = '; '.join(problems[:5]) or (
         f'{len(g.vault)} notes, {len(g.vault.edges)} links, '
-        f'{len(g.label_actors)} labels')
+        f'{sum(a is not None for a in g.label_actors)} labels')
     return _result('note_graph', None if problems else g, extra=extra,
                    inputs={'vault': ng.VAULT}, elapsed=time.monotonic() - t0)
 
@@ -2063,6 +2065,53 @@ def test_camera_settings(base_y=0):
                    elapsed=time.monotonic() - t0)
 
 
+# Verse-style coroutines (unreal_coroutines): block, sync, race, rush, branch,
+# defer and <suspends>, one demo each. Code in a Text3D executor on the left,
+# a play sphere, then balls that the code drops. Offline checks are in
+# unreal_coroutines/test_demos.py.
+
+def test_coroutines(base_y=0):
+    """Spawn every unreal_coroutines demo side by side. Click a demo's sphere
+    to run its code (edit the code first if you like); Ctrl+Enter in the code
+    restarts it."""
+    try:
+        from unreal_coroutines import demos
+    except Exception as e:
+        _log_exception('coroutines/import', e)
+        return _result('coroutines', None, extra=f'import failed: {e!r}')
+
+    needed = demos.total_width()
+    if needed > _TEST_Y_SPAN['test_coroutines']:
+        _log(f'WARNING: coroutine demos reach +{needed:.0f}, past '
+             f"_TEST_Y_SPAN['test_coroutines'] = {_TEST_Y_SPAN['test_coroutines']}")
+    for d in demos._demos:          # from an earlier run
+        d.forget()
+    demos._demos.clear()
+    results = {}
+    y = base_y
+    for name, code in demos.DEMOS:
+        t0, demo, problems = time.monotonic(), None, []
+        try:
+            demo = demos.spawn_demo(name, code, y)
+            demos._demos.append(demo)
+            if demo.button is None:
+                problems.append('no play sphere')
+            if demo.code_actor is None:
+                problems.append('no code Text3D')
+            if any(b.actor is None for b in demo.balls + [demo.next]):
+                problems.append('a ball did not spawn')
+        except Exception as e:
+            _log_exception(f'coroutines_{name}', e)
+            problems.append(repr(e))
+        results.update(_result(
+            f'coroutines_{name}', None if problems else demo,
+            extra='; '.join(problems) or 'click the sphere to run',
+            elapsed=time.monotonic() - t0))
+        y += demos.demo_width(code) + demos.GAP
+    demos._ensure_ticking()
+    return results
+
+
 # Aggregator
 
 def test_spawn_all(uobject=None, input_manager=None, tests=None):
@@ -2147,6 +2196,7 @@ def test_spawn_all(uobject=None, input_manager=None, tests=None):
         ('test_entity',         test_entity),
         ('test_change_background', test_change_background),
         ('test_camera_settings', test_camera_settings),
+        ('test_coroutines',     test_coroutines),
         ('test_file_explorer',  test_file_explorer),
         ('test_3d_table_resize', test_3d_table_resize),
         ('test_3d_table_5x5x5', test_3d_table_5x5x5),

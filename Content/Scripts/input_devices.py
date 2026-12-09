@@ -541,6 +541,13 @@ class HotkeyManager:
         vw, vh = ue.get_viewport_size()
         self.set_mouse_position(vw / 2, vh / 2)
         def _delayed_click(delta):
+            # Only meant to give the viewport focus: cells and gizmo mode
+            # must not take it as a click on whatever is at screen centre.
+            try:
+                from actors.pyactor_global_click import PyActorGlobalClick
+                PyActorGlobalClick.mark_synthetic_click()
+            except Exception:
+                pass
             StarcelHelper.ClickLMB()
             ue.log("LMB click fired")
             return False

@@ -7,6 +7,7 @@ FIXES:
 - Back face gridlines fixed by positioning far edges correctly
 """
 
+import contextlib
 import numpy as np
 from typing import List, Tuple, Optional, Dict
 from .ndtable import Table, Axis, CodeResult
@@ -21,6 +22,76 @@ from unreal_engine.classes import (
 )
 from unreal_engine.structs import InstancedStaticMeshInstanceData
 from unreal_engine_tools import get_world, load_blueprint_class
+
+
+# ---- Table root: move / turn a whole table (gizmo, undo) ----
+#
+# A table hosted by a PyActorTable has that actor as its root. Every actor
+# of the table (cells, gridlines, empty-cell cubes, labels, spheres,
+# selection boxes) is attached to it, so moving or turning the root carries
+# the whole table along without a relayout.
+#
+# The layout code still works in "layout space": world space as it would be
+# with the root where it was spawned (root_origin) and unrotated. A layout
+# runs inside _layout_space(), which puts the root back there for its length;
+# outside it, to_world / to_layout convert (mouse rays, the camera,
+# selection boxes). Without a root both are the identity.
+
+# Attachment rules (EAttachmentRule)
+_KEEP_RELATIVE, _KEEP_WORLD = 0, 1
+
+_ROOTS = {}         # root actor -> its renderer
+
+
+def rotation_matrix(pitch, yaw, roll):
+    """3x3 matrix of an FRotator (degrees) whose columns are its X, Y and Z
+    axes: world = M @ local (as UE's FRotationMatrix)."""
+    p, y, r = np.radians([pitch, yaw, roll])
+    sp, cp = np.sin(p), np.cos(p)
+    sy, cy = np.sin(y), np.cos(y)
+    sr, cr = np.sin(r), np.cos(r)
+    return np.array([
+        [cp * cy, cp * sy, sp],
+        [sr * sp * cy - cr * sy, sr * sp * sy + cr * cy, -sr * cp],
+        [-(cr * sp * cy + sr * sy), cy * sr - cr * sp * sy, cr * cp],
+    ]).T
+
+
+def _arr3(v):
+    if isinstance(v, (np.ndarray, list, tuple)):
+        return np.array(v, float)
+    return np.array([v.x, v.y, v.z], float)
+
+
+def _parent_of(actor):
+    try:
+        return actor.GetAttachParentActor()
+    except Exception:
+        return None
+
+
+_OWNERS = {}        # actor of a table -> its root (see adopt)
+
+
+def table_root_of(actor, depth=4):
+    """The root actor of the table that *actor* is part of, or None."""
+    for _ in range(depth):
+        if actor is None:
+            return None
+        try:
+            if actor in _ROOTS:
+                return actor
+            root = _OWNERS.get(actor)
+        except Exception:
+            return None
+        if root is not None and root in _ROOTS:
+            return root
+        actor = _parent_of(actor)
+    return None
+
+
+def renderer_of_root(root):
+    return _ROOTS.get(root)
 
 
 class UnrealAxisPresets:
@@ -177,6 +248,14 @@ class UnrealTableRenderer:
         self._last_render_gridlines = True
         self._last_render_text = True
 
+        # Table root (see the top of the module): the actor, where layout
+        # space has it, and its real (location, rotation matrix) while
+        # _layout_space() has moved it
+        self._root = None
+        self._root_origin = None
+        self._real = None
+        self._attach_warned = False
+
         self.resize_controller = None
         if enable_resize:
             try:
@@ -200,11 +279,216 @@ class UnrealTableRenderer:
             if self.aggressive_debug:
                 ue.log_warning(f"Resources not loaded: {e}")
     
+    # -- table root --
+
+    def set_root(self, actor, origin=None):
+        """Attach the table to *actor*, which then moves and turns all of it.
+        *origin*: where layout space has the actor (default: where it is,
+        taken as unrotated)."""
+        self.clear_root()
+        if actor is None:
+            return
+        if origin is None:
+            origin = actor.get_actor_location()
+        self._root = actor
+        self._root_origin = _arr3(origin)
+        try:
+            actor.RootComponent.SetMobility(EComponentMobility.Movable)
+        except Exception as e:
+            ue.log_warning(f"Table root mobility: {e}")
+        _ROOTS[actor] = self
+
+    def clear_root(self):
+        root = self._root
+        if root is not None and _ROOTS.get(root) is self:
+            del _ROOTS[root]
+            for actor in [a for a, r in _OWNERS.items() if r is root]:
+                del _OWNERS[actor]
+        self._root = None
+
+    @property
+    def root(self):
+        return self._live_root()
+
+    def _live_root(self):
+        root = self._root
+        if root is None:
+            return None
+        try:
+            if root.is_valid():
+                return root
+        except Exception:
+            pass
+        self.clear_root()
+        return None
+
+    def _frame(self, real):
+        """(location, rotation matrix) of the root, or None when layout
+        space is world space. *real*: where the root really is, even while
+        _layout_space() has moved it (for the mouse and the camera); else
+        where it is now (for actors, which are moved along with it)."""
+        if self._real is not None:
+            return self._real if real else None
+        root = self._live_root()
+        if root is None:
+            return None
+        try:
+            rot = root.get_actor_rotation()
+            return (_arr3(root.get_actor_location()),
+                    rotation_matrix(rot.pitch, rot.yaw, rot.roll))
+        except Exception:
+            return None
+
+    def to_world(self, p, real=False):
+        """Layout-space point -> world (array)."""
+        p = _arr3(p)
+        f = self._frame(real)
+        return p if f is None else f[0] + f[1] @ (p - self._root_origin)
+
+    def to_layout(self, p, real=False):
+        """World point -> layout space (array)."""
+        p = _arr3(p)
+        f = self._frame(real)
+        return p if f is None else self._root_origin + f[1].T @ (p - f[0])
+
+    def dir_to_layout(self, d):
+        d = _arr3(d)
+        f = self._frame(True)
+        return d if f is None else f[1].T @ d
+
+    def dir_to_world(self, d):
+        d = _arr3(d)
+        f = self._frame(True)
+        return d if f is None else f[1] @ d
+
+    def ray_to_layout(self, origin, direction):
+        """A world mouse ray (origin, direction) in layout space, as arrays."""
+        return self.to_layout(origin, real=True), self.dir_to_layout(direction)
+
+    @contextlib.contextmanager
+    def _layout_space(self):
+        """Put the root where layout space has it (unrotated) while the
+        layout places, measures and attaches actors; then back."""
+        root = self._live_root()
+        if root is None or self._real is not None:
+            yield
+            return
+        loc, rot = root.get_actor_location(), root.get_actor_rotation()
+        self._real = (_arr3(loc), rotation_matrix(rot.pitch, rot.yaw, rot.roll))
+        moved = not (np.allclose(self._real[0], self._root_origin, atol=1e-3)
+                     and np.allclose(self._real[1], np.eye(3), atol=1e-7))
+        try:
+            scale = root.GetActorScale3D()
+        except Exception:
+            scale = FVector(1, 1, 1)
+        if moved:
+            o = self._root_origin
+            root.set_actor_transform(FTransform(
+                FVector(float(o[0]), float(o[1]), float(o[2])),
+                FRotator(0, 0, 0), scale))
+        try:
+            yield
+        finally:
+            # center_pivot may have moved where the root really goes
+            real_loc = self._real[0]
+            self._real = None
+            if moved or not np.allclose(real_loc, _arr3(loc), atol=1e-6):
+                root.set_actor_transform(FTransform(
+                    FVector(float(real_loc[0]), float(real_loc[1]),
+                            float(real_loc[2])), rot, scale))
+
+    def layout_center(self):
+        """Middle of everything rendered, in layout space (array), or None."""
+        with self._layout_space():
+            bounds = self.get_bounds()
+        if bounds is None:
+            return None
+        return (_arr3(bounds[0]) + _arr3(bounds[1])) / 2
+
+    def center_pivot(self):
+        """Move the root to the middle of the table, leaving the table where
+        it is, so the gizmo sits and turns there. Returns how far the root
+        moved in layout space (array), or None if it didn't."""
+        root = self._live_root()
+        if root is None or self._last_table is None or self._real is not None:
+            return None
+        center = self.layout_center()
+        if center is None:
+            return None
+        shift = center - self._root_origin
+        if np.linalg.norm(shift) < 0.5:
+            return None
+        with self._layout_space():
+            loc, m = self._real
+            self._root_origin = center
+            # The pieces go along with the root; the layout puts them back
+            root.set_actor_location(FVector(*(float(c) for c in center)))
+            self._layout_now()
+            self._real = (loc + m @ shift, m)
+        return shift
+
+    def adopt(self, actor):
+        """Attach *actor* (or the actor it hangs from) to the root, keeping
+        where it is in the world and its rotation relative to the table."""
+        root = self._live_root()
+        if root is None or actor is None:
+            return
+        # Whatever the attaching does, a click on it picks the table
+        _OWNERS[actor] = root
+        # Walked up each time rather than remembered: a wrapper of a
+        # destroyed actor can come back for a new one (see sheet_selection)
+        chain = [actor]
+        for _ in range(4):
+            parent = _parent_of(chain[-1])
+            if parent is None:
+                break
+            if parent == root:
+                return          # attached already
+            chain.append(parent)
+        top = chain[-1]
+        if top == root:
+            return
+        # UE won't attach a Static actor to a Movable one (it logs and
+        # aborts): a cell's text hangs from its executor host, whose root
+        # may be Static, and then stayed behind when the table moved.
+        for a in chain:
+            _OWNERS[a] = root
+            try:
+                a.RootComponent.SetMobility(EComponentMobility.Movable)
+            except Exception:
+                pass
+        try:
+            top.attach_to_actor(root, '', _KEEP_WORLD, _KEEP_RELATIVE,
+                                _KEEP_WORLD, False)
+        except Exception as e:
+            ue.log_warning(f"Table root: could not attach {top.get_name()}: {e}")
+            return
+        if _parent_of(top) != root and not self._attach_warned:
+            self._attach_warned = True
+            ue.log_warning(f"Table root: {top.get_name()} did not attach; "
+                           "it won't move with the table")
+
+    def _adopt_all(self):
+        if self._live_root() is None:
+            return
+        actors = list(self.cell_actors.values()) + list(self.gridline_actors)
+        actors += list(self.empty_cubes.values())
+        handles = self.spread_handles
+        for h in (getattr(handles, 'handles', None) or ()):
+            actors += [h.get('actor'), h.get('stem')]
+        for actor in actors:
+            if actor is not None:
+                self.adopt(actor)
+
     def render_table(self,
                     table: Table,
                     world_location: FVector = None,
                     render_gridlines: bool = True,
                     render_text: bool = True):
+        with self._layout_space():
+            self._render_table(table, world_location, render_gridlines, render_text)
+
+    def _render_table(self, table, world_location, render_gridlines, render_text):
         if world_location is None:
             world_location = FVector(0, 0, 0)
 
@@ -271,6 +555,9 @@ class UnrealTableRenderer:
             cur = actor.get_actor_location()
         except Exception:
             return
+        if self._root is not None:     # moves of the root aren't rebasing
+            p = self.to_layout(cur)
+            cur = FVector(float(p[0]), float(p[1]), float(p[2]))
         loc = self._last_world_location
         self._last_world_location = FVector(
             loc.x + cur.x - pos.x, loc.y + cur.y - pos.y, loc.z + cur.z - pos.z)
@@ -282,6 +569,11 @@ class UnrealTableRenderer:
 
     def _layout(self):
         """Put cells, labels and gridlines where the cell sizes say."""
+        with self._layout_space():
+            self._layout_now()
+            self._adopt_all()
+
+    def _layout_now(self):
         table, location = self._last_table, self._last_world_location
         self._count_empty()
         if table.ndim > 3:
@@ -323,12 +615,14 @@ class UnrealTableRenderer:
         etc.) stay valid."""
         if self._last_table is None:
             return
-        if self.cell_actors:
-            self._refresh_world_location()
-            self._measure_and_size_cells(self._last_table, {
-                i: a for i, a in self._table_cells().items()
-                if not self._is_empty(i)})
-        self._layout()
+        # Measured unrotated: the sizes come from world bounds
+        with self._layout_space():
+            if self.cell_actors:
+                self._refresh_world_location()
+                self._measure_and_size_cells(self._last_table, {
+                    i: a for i, a in self._table_cells().items()
+                    if not self._is_empty(i)})
+            self._layout()
 
     # Empty cells
 
@@ -448,9 +742,12 @@ class UnrealTableRenderer:
             if index[3:] == extra_combo:
                 actors[index[:3]] = actor
         cube = self.empty_cubes.get(index)
-        if cube is not None:        # until the layout runs
-            loc = cube.get_actor_location()
-            actor.set_actor_location(loc)
+        # Unrotated, so the new cell joins a turned table the right way round
+        with self._layout_space():
+            if cube is not None:        # until the layout runs
+                loc = cube.get_actor_location()
+                actor.set_actor_location(loc)
+            self.adopt(actor)
         return actor
 
     def edit_empty_cell(self, index):
@@ -508,8 +805,10 @@ class UnrealTableRenderer:
         for actor in actors:
             if actor is None:
                 continue
+            _OWNERS.pop(actor, None)
             host = self._executors.pop(actor, None)
             if host is not None:
+                _OWNERS.pop(host, None)
                 try:
                     host.actor_destroy()
                 except Exception:
@@ -722,7 +1021,9 @@ class UnrealTableRenderer:
                 env['camera_settings'] = camera_settings
             except Exception as e:
                 ue.log_warning(f"camera_settings not available: {e}")
-        result, error = execute_code(code, env)
+        import cell_context     # spawn() without location= lands at this cell
+        with cell_context.running(actor):
+            result, error = execute_code(code, env)
         if error is None:
             return CodeResult(code, cli_result(code, result))
         if is_plain_text(code, error):

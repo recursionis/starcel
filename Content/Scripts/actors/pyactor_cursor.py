@@ -30,6 +30,7 @@ class PyActorCursor:
     BLINK = True
     CURSOR_MAT_PATH = '/Game/Materials/M_Color_Translucent.M_Color_Translucent'
     MESH_COMPONENT = 'Cube'
+    COLOR = None        # (r, g, b) for the material's 'Color'; None = its default
 
     def begin_play(self):
         self._timer = 0.0
@@ -95,6 +96,9 @@ class PyActorCursor:
                 try:
                     mat = ue.load_object(Material, self.CURSOR_MAT_PATH)
                     mid = self._smc.create_material_instance_dynamic(mat)
+                    if self.COLOR is not None:
+                        mid.set_material_vector_parameter(
+                            'Color', ue.FLinearColor(*self.COLOR, 1.0))
                     self._smc.set_material(0, mid)
                 except Exception as e:
                     ue.log_warning(f'PyActorCursor: material setup failed: {e}')
@@ -118,3 +122,4 @@ class PyActorHighlight(PyActorCursor):
     positions these directly (SetActorHiddenInGame / set_actor_*)."""
 
     BLINK = False
+    COLOR = (0.15, 0.35, 0.9)   # light blue, like a desktop text selection

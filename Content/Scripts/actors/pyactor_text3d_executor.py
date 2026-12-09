@@ -151,16 +151,40 @@ class _Tee:
         return ''.join(self._parts)
 
 
-OUTPUT_MAX_LINES = 12
-OUTPUT_MAX_WIDTH = 120
+@contextlib.contextmanager
+def capturing_print(printed):
+    """Send print() to *printed* (a _Tee) during the block. UE's print
+    doesn't go through sys.stdout, so redirect_stdout alone never sees it;
+    this print keeps the text and still sends it to the log."""
+    import builtins
+    real_print = builtins.print
+
+    def cell_print(*args, sep=' ', end='\n', file=None, flush=False):
+        if file is not None and file is not sys.stdout:
+            # print(..., file=sys.stderr / an open file) goes where it said
+            return real_print(*args, sep=sep, end=end, file=file, flush=flush)
+        # one write per print (_Tee passes it on to the log)
+        printed.write((' ' if sep is None else sep).join(map(str, args))
+                      + ('\n' if end is None else end))
+
+    builtins.print = cell_print
+    try:
+        yield
+    finally:
+        builtins.print = real_print
+
 
 _output_tickers = []    # UEP GCs tickers with no live reference
 
 
 def format_output(printed, result, error):
     """The text shown under a cell after a run: what it printed, then the
-    last line's value or the error. Long output is cut short."""
-    lines = printed.rstrip('\n').split('\n') if printed.strip() else []
+    last line's value or the error. Output past cell_settings'
+    output_max_lines / output_max_width is cut short (None: no limit)."""
+    import cell_settings
+    max_lines = getattr(cell_settings, 'output_max_lines', None)
+    max_width = getattr(cell_settings, 'output_max_width', None)
+    lines = printed.strip('\n').split('\n') if printed.strip() else []
     if error is not None:
         where = ''
         if isinstance(error, SyntaxError) and error.lineno:
@@ -171,11 +195,13 @@ def format_output(printed, result, error):
             lines.append(f'{type(error).__name__}: {error}')
     elif result is not None:
         lines.append(repr(result))
-    if len(lines) > OUTPUT_MAX_LINES:
-        n = len(lines) - OUTPUT_MAX_LINES + 1
-        lines = lines[:OUTPUT_MAX_LINES - 1] + [f'... ({n} more lines)']
-    return '\n'.join(l if len(l) <= OUTPUT_MAX_WIDTH
-                     else l[:OUTPUT_MAX_WIDTH - 3] + '...' for l in lines)
+    if max_width:
+        lines = [l if len(l) <= max_width else l[:max_width - 3] + '...'
+                 for l in lines]
+    if max_lines and len(lines) > max_lines:
+        n = len(lines) - max_lines + 1
+        lines = lines[:max_lines - 1] + [f'... ({n} more lines)']
+    return '\n'.join(lines)
 
 
 def is_plain_text(code, error):
@@ -235,7 +261,8 @@ class PyActorText3DExecutor:
         self.before = None      # CellState before / after the last formula run
         self.after = None
         # Text3D under the cell showing print output / value / error. A
-        # Ctrl+Enter error is shown in a Text3D executor instead: then
+        # run's output (or error) is shown in a Text3D executor
+        # instead: then
         # _output_parent is its BP_PyActorEmpty host (_output_actor its text).
         self._output_actor = None
         self._output_parent = None
@@ -365,19 +392,19 @@ class PyActorText3DExecutor:
         self._prev_mouse_down = mouse_down
 
     def _is_target_focused(self):
-        """True when this executor's text3d should respond to the run chords.
+        """True only when our text3d is the globally-focused actor.
 
-        Fires when our text3d is the globally-focused actor OR when no
-        actor is focused at all (so a fresh executor without the typing
-        system set up still runs)."""
+        "Nothing focused" must NOT count: while a table's cell selection
+        has the keyboard (or after clicking off), the focused actor is None,
+        and treating that as ours made Ctrl+Enter run every executor in the
+        world. The child is registered with the typing system on the first
+        tick, so clicking it always focuses it."""
         try:
             from actors.pyactor_global_click import PyActorGlobalClick
             focused = PyActorGlobalClick.get_focused_actor()
         except Exception:
-            return True
-        if focused is None:
-            return True
-        return focused is self._text3d_actor
+            return False
+        return focused is not None and focused is self._text3d_actor
 
     def _is_ctrl_enter_down(self):
         ctrl = self._user32.GetAsyncKeyState(self.VK_CONTROL) & 0x8000
@@ -397,8 +424,11 @@ class PyActorText3DExecutor:
             t3d = self._text3d_actor.get_actor_component(self.TEXT_COMPONENT_NAME)
             text = str(t3d.Text or '')
             a, b = sorted((PyActorText3D._string_idx, PyActorText3D._anchor))
+            PyActorText3D._record_undo(self._text3d_actor, t3d, 'type', '\n',
+                                       merge=(a == b))
             t3d.Text = text[:a] + '\n' + text[b:]
             PyActorText3D._string_idx = PyActorText3D._anchor = a + 1
+            PyActorText3D._end_edit(self._text3d_actor)
             self._reshow_caret()
             self._arm_relayout_watch(True)
         except Exception as e:
@@ -419,6 +449,21 @@ class PyActorText3DExecutor:
         except Exception:
             return
         if not code.strip():
+            return
+
+        # A host that runs its own text (unreal_coroutines.demos: Verse code)
+        # sets parent.run_override; Ctrl+Enter / Shift+Enter hand it the text.
+        # A click only focuses the text for editing (the demo has a play sphere).
+        try:
+            override = getattr(self.uobject, 'run_override', None)
+        except Exception:
+            override = None
+        if override is not None:
+            if trigger != 'click':
+                try:
+                    override(code)
+                except Exception as e:
+                    ue.log_warning(f'PyActorText3DExecutor: run_override failed: {e}')
             return
 
         # '=B3' reads the nearest table (walk up to it and type)
@@ -488,7 +533,9 @@ class PyActorText3DExecutor:
         # leaving the user where they were typing.
         caret = self._snapshot_caret()
         printed = _Tee(sys.stdout)
-        with contextlib.redirect_stdout(printed):
+        import cell_context     # spawn() without location= lands at this cell
+        with contextlib.redirect_stdout(printed), capturing_print(printed), \
+                cell_context.running(self._text3d_actor):
             result, error = execute_code(code, env)
         # A command already printed its output (shown under the cell)
         result = cli_result(code, result, printed=True)
@@ -530,8 +577,11 @@ class PyActorText3DExecutor:
         if not text:
             self._remove_output()
             return
-        # An error from Ctrl+Enter becomes an editable, runnable executor
-        as_executor = error is not None and self._trigger == 'Ctrl+Enter'
+        # All output (printed text, a returned value, an error) becomes an
+        # editable, runnable executor
+        as_executor = True
+        self._output_name = 'ErrorExecutor' if error is not None \
+            else 'OutputExecutor'
         try:
             self._place_output(text, cell_settings.output_scale, as_executor)
         except Exception as e:
@@ -561,7 +611,7 @@ class PyActorText3DExecutor:
                 from ue_spawn import spawn_text3d_executor
                 parent = spawn_text3d_executor(
                     text, location=cell.get_actor_location(), rotation=rot,
-                    name='ErrorExecutor')
+                    name=getattr(self, '_output_name', 'OutputExecutor'))
                 out = getattr(parent, 'text3d_actor', None) \
                     if parent is not None else None
                 if out is None:

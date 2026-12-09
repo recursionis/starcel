@@ -16,6 +16,9 @@ Usage (PIE console):
 
 Change the rendered table at runtime:
     actor.get_py_proxy().set_table(new_table)
+
+The whole table is attached to this actor: move or turn the actor (the
+gizmo, G) and the table goes with it.
 """
 
 import sys
@@ -47,6 +50,9 @@ class PyActorTable:
         self.renderer = None
         self._table = self.table        # lock in class attr snapshot
         self._location = self.uobject.get_actor_location()
+        # Where the table is laid out from (layout space, see
+        # unreal_integration): the actor keeps moving the table from there
+        self._origin = self._location
 
         # If a table was already set as a class-level/instance attribute
         # before begin_play fired, render it now. Otherwise wait for
@@ -70,6 +76,8 @@ class PyActorTable:
             self._render()
 
     def end_play(self, reason):
+        if getattr(self, 'renderer', None) is not None:
+            self.renderer.clear_root()
         # Python outlives PIE: a selection left holding the keyboard would
         # take the next session's keys and move whatever reuses its actors.
         module = sys.modules.get('ue_math.nd_table.sheet_selection')
@@ -103,7 +111,10 @@ class PyActorTable:
         if self.renderer is not None:
             if self.renderer._last_world_location is not None:
                 self._location = self.renderer._last_world_location
+            if self.renderer._root_origin is not None:     # see center_pivot
+                self._origin = self.renderer._root_origin
             self.renderer.clear_rendering()
+            self.renderer.clear_root()
             self.renderer = None
 
         try:
@@ -119,6 +130,7 @@ class PyActorTable:
         except Exception as e:
             ue.log_warning(f'PyActorTable: UnrealTableRenderer init failed: {e}')
             return
+        self.renderer.set_root(self.uobject, origin=getattr(self, '_origin', None))
 
         try:
             self.renderer.render_table(

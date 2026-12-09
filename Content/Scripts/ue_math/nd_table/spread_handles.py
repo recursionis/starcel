@@ -261,6 +261,9 @@ class SpreadHandles:
         self._hover = None
 
     def start(self, index, ray, distance, camera):
+        from .resize_controller import _layout_ray, _layout_camera
+        ray = _layout_ray(self.renderer, *ray)
+        camera = _layout_camera(self.renderer, camera)
         self.renderer.begin_resize()
         self._begin(self.handles[index], ray, camera)
         self.dragging = True
@@ -273,7 +276,9 @@ class SpreadHandles:
         _, forward, up = camera
         forward = _unit(forward)
         # The center as it is now (UE may have rebased the world)
-        center = _arr(h['actor'].get_actor_location()) - h['direction'] * h['radius']
+        from .resize_controller import _to_layout
+        center = (_to_layout(self.renderer, h['actor'].get_actor_location())
+                  - h['direction'] * h['radius'])
         g = dict(handle=h, mode=mode, camera=camera, center=center,
                  forward=forward, radius=h['radius'])
         if mode == 'gap':
@@ -316,6 +321,8 @@ class SpreadHandles:
         return origin + direction * t if t > 0 else None
 
     def drag(self, origin, direction):
+        from .resize_controller import _layout_ray
+        origin, direction = _layout_ray(self.renderer, origin, direction)
         g = self._drag
         h = g['handle']
         mode = 'gap' if self._keys_down(SHIFT_KEYS) else 'turn'

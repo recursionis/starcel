@@ -75,6 +75,39 @@ class PyActorGlobalClick:
         _STATE['keyboard_owner'] = owner
 
     @classmethod
+    def mark_synthetic_click(cls):
+        """A fake LMB click is about to fire (HotkeyManager.toggle_cursor's
+        viewport-focus click at screen centre)."""
+        import time
+        _STATE['synthetic_click_at'] = time.monotonic()
+
+    @classmethod
+    def is_synthetic_click(cls, window=0.25):
+        """Is the LMB press seen now that fake click? Clicks on cells and
+        gizmo selection skip it."""
+        import time
+        at = _STATE.get('synthetic_click_at')
+        return at is not None and time.monotonic() - at < window
+
+    @classmethod
+    def set_idle_escape(cls, fn):
+        """fn() runs when Esc is pressed while nothing has the keyboard (no
+        text focused, no cell selection), e.g. after the Esc that left a
+        cell. Called from the Text3D raw key reader, one press at a time,
+        so the Esc that leaves a cell never reaches it. None to clear."""
+        _STATE['idle_escape'] = fn
+
+    @classmethod
+    def run_idle_escape(cls):
+        fn = _STATE.get('idle_escape')
+        if fn is None:
+            return
+        try:
+            fn()
+        except Exception as e:
+            ue.log_warning(f'PyActorGlobalClick idle Esc handler error: {e}')
+
+    @classmethod
     def get_keyboard_owner(cls):
         return _STATE.get('keyboard_owner')
 
