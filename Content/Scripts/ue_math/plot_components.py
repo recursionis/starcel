@@ -58,7 +58,7 @@ def _load_material(path):
         mat = None
     if mat is None:
         ue.log_warning(f'plot_components: {path} is missing, run '
-                       'ue_math.build_plot_materials.build() in the editor')
+                       'materials.build_plot_materials.build() in the editor')
         mat = ue.load_object(Material, _FALLBACK[path])
     return mat
 

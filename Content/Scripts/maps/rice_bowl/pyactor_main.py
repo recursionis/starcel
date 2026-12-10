@@ -56,7 +56,7 @@ N_PER_RING = 10    # Ursina: n = 10
 # there are fewer icons than grains, the icons repeat.
 #
 # The grain mesh has no UVs, so the material must make its own:
-# M_RiceIcon (built by maps.rice_bowl.build_rice_material) projects the
+# M_RiceIcon (built by materials.build_rice_material) projects the
 # icon onto the grain's broad face. If it hasn't been built yet,
 # M_Icon (spherical projection) is used instead.
 ICON_FOLDER        = os.path.join(os.path.expanduser('~'), 'Desktop')
@@ -243,7 +243,7 @@ class Main:
                 ue.log(f'rice_bowl.Main: grain material {mat_path}')
                 break
             ue.log_warning(f'rice_bowl.Main: material not found: {mat_path}'
-                           + (' (run maps.rice_bowl.build_rice_material'
+                           + (' (run materials.build_rice_material'
                               '.build() in the editor)'
                               if mat_path == ICON_MATERIAL else ''))
         # Projection params only matter for M_RiceIcon; other materials

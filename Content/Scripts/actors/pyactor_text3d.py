@@ -1386,14 +1386,21 @@ class PyActorText3D:
             return
         lwp, lscale, lrot = left
         rwp, _, _ = right
-        span_uu = (rwp.y - lwp.y) + pad
+        # Measure and centre the bar along the text's own right axis, not
+        # world Y: on a turned actor (any yaw) a world-Y midpoint leaves the
+        # rotated bar crossing the text plane, one end lifted off the glyphs.
+        right_dir = lrot * FVector(0.0, 1.0, 0.0)
+        dx, dy = rwp.x - lwp.x, rwp.y - lwp.y
+        span_uu = (dx * right_dir.x + dy * right_dir.y) + pad
         if span_uu < 1.0:
             try:
                 box.SetActorHiddenInGame(True)
             except Exception:
                 pass
             return
-        mid_wp = FVector(lwp.x, lwp.y + span_uu * 0.5, lwp.z)
+        half = span_uu * 0.5
+        mid_wp = FVector(lwp.x + right_dir.x * half,
+                         lwp.y + right_dir.y * half, lwp.z)
         try:
             box.set_actor_scale(FVector(0.01, span_uu / 100.0, lscale.z))
         except Exception:

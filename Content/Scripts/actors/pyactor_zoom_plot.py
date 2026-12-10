@@ -11,7 +11,7 @@ images are just moved and scaled (see ue_math.plot_view).
     plot.set_colormap('inferno')    # nothing is computed again
 
 The plane is the actor's root component, so moving, turning and scaling the
-actor moves the plot. Needs the materials of ue_math.build_zoom_materials.
+actor moves the plot. Needs the materials of materials.build_zoom_materials.
 """
 
 import math

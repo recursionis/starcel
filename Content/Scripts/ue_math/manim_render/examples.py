@@ -1604,7 +1604,9 @@ class AnalyticContinuation(Scene):
     curve zeta(1/2 + it), which runs through 0 at every zero of zeta.
 
     Every point of a grid line moves along the straight line from s to
-    zeta(s). Lines of constant Re(s) are coloured by Re(s), from red on the
+    zeta(s), the lines one after another (a sweep outwards), so that only
+    some of them move at once: Unreal moves every bent piece from Python.
+    Lines of constant Re(s) are coloured by Re(s), from red on the
     left to violet on the right; lines of constant Im(s) are grey.
     """
 
@@ -1612,8 +1614,9 @@ class AnalyticContinuation(Scene):
     CENTER = 0.75           # the point of the plane in the middle of the frame
     LIMIT = 40.0            # what lands further out than this is left out
     LEFT, RIGHT, TOP = -4.5, 6.0, 3.0   # the grid: LEFT < Re(s) < RIGHT, |Im(s)| <= TOP
-    STEP = 0.5              # between grid lines
-    MORPH = 5.0             # seconds for each half of the grid
+    STEP = 0.25             # between grid lines
+    MORPH = 7.0             # seconds for each half of the grid
+    WAVE = 0.3              # of MORPH, that each line takes
     T_END, TRACE = 100.0, 20.0          # the critical line up to t = T_END, in TRACE s
     PIECE = 1.0             # the traced curve is kept in pieces of this much t
     GOLD, BLUE, TEAL = '#e3b341', '#4f86c6', '#5fa3a0'
@@ -1638,27 +1641,33 @@ class AnalyticContinuation(Scene):
         first = np.ceil((left + 1e-9) / self.STEP) * self.STEP
         for sigma in np.arange(first, right - 1e-9, self.STEP):
             hue = 0.0 + 0.78 * (sigma - self.LEFT) / (self.RIGHT - self.LEFT)
-            lines.append((sigma + 1j * t, hsl(hue, 0.6, 0.62)))
+            # in the sweep: by distance from the pole at 1
+            order = abs(sigma - 1) / max(abs(left - 1), abs(right - 1))
+            lines.append((sigma + 1j * t, hsl(hue, 0.6, 0.62), order))
         # Re(s) towards 1 more and more densely: zeta(s) runs off near the pole
         if left >= 1:
             sigma = 1 + np.geomspace(1e-3, right - 1, 400)
         else:
             sigma = 1 - np.geomspace(1e-3, 1 - left, 400)[::-1]
         for y in np.arange(-top, top + 1e-9, self.STEP):
-            lines.append((sigma + 1j * y, GREY_B))
-        return [(s, zeta(s), c) for s, c in lines]
+            lines.append((sigma + 1j * y, GREY_B, abs(y) / top))
+        return [(s, zeta(s), c, o) for s, c, o in lines]
 
     def morphing(self, lines, alpha):
-        """VMobjects of the grid lines, alpha of the way from s to zeta(s)."""
+        """VMobjects of the grid lines and the tracker of the sweep: at alpha a
+        line of order o (0 first, 1 last) is smooth((alpha - o (1 - WAVE)) / WAVE)
+        of the way from s to zeta(s)."""
         group = VGroup()
-        for s, w, colour in lines:
+        for s, w, colour, _ in lines:
             group.add(VMobject(stroke_color=colour, stroke_width=3.2, stroke_opacity=0.5))
         tracker = ValueTracker(alpha)
+        wave = self.WAVE
 
         def move(g):
-            a = tracker.get_value()
+            alpha = tracker.get_value()
             with np.errstate(all='ignore'):
-                for line, (s, w, _) in zip(g, lines):
+                for line, (s, w, _, o) in zip(g, lines):
+                    a = smooth(float(np.clip((alpha - o * (1 - wave)) / wave, 0, 1)))
                     line.set_points(self.path(s + a * (w - s) if a > 0 else s))
         move(group)
         group.add_updater(move)
@@ -1695,14 +1704,14 @@ class AnalyticContinuation(Scene):
         self.play(FadeIn(right), FadeIn(sum_label), run_time=1.0)
         self.play(FadeIn(left), run_time=1.0)
         self.wait(0.5)
-        self.play(rt.animate.set_value(1.0), run_time=self.MORPH)
+        self.play(rt.animate.set_value(1.0), run_time=self.MORPH, rate_func=linear)
         self.wait(1.0)
 
         continued = label_box(Tex(
             r'\zeta(s) = 2^{s} \pi^{s-1} \sin\left(\frac{\pi s}{2}\right)'
             r' \Gamma(1-s) \, \zeta(1-s), \quad \mathrm{Re}(s) < 1', font_size=40))
         self.play(FadeOut(sum_label), FadeIn(continued), run_time=1.0)
-        self.play(lt.animate.set_value(1.0), run_time=self.MORPH)
+        self.play(lt.animate.set_value(1.0), run_time=self.MORPH, rate_func=linear)
         self.wait(1.0)
         for g in (left, right):
             g.clear_updaters()
@@ -1856,8 +1865,10 @@ class PrimeCounting(Scene):
         self.play(reach.animate.set_value(self.X_END), run_time=3.0, rate_func=linear)
         self.wait(0.6)
 
-        # the y axis to 33, pi(x) squashed with it
-        self.play(top.animate.set_value(33.0), FadeOut(y_small), FadeIn(y_big), run_time=1.5)
+        # the y axis to 33; pi(x) and its formula go
+        self.play(top.animate.set_value(33.0), FadeOut(y_small), FadeIn(y_big),
+                  FadeOut(pi_curve), FadeOut(card), run_time=1.5)
+        pi_curve.clear_updaters()
 
         # psi(x)
         reach2 = ValueTracker(0.0)
@@ -1865,18 +1876,19 @@ class PrimeCounting(Scene):
         psi_curve = drawn(psi_corners, self.GOLD, reach2.get_value)
         psi_card = label_box(Tex(r'\psi(x) = \sum_{p^{k} \le x} \log p'))
         self.add(psi_curve)
-        self.play(FadeOut(card), FadeIn(psi_card), run_time=0.8)
+        self.play(FadeIn(psi_card), run_time=0.8)
         self.play(reach2.animate.set_value(self.X_END), run_time=3.0, rate_func=linear)
 
-        # the step of log 13 at 13, marked
+        # a step is log p high: the one at p = 13 lit up and marked
         below = sum(h for x, h in prime_powers(12))
         a, b = at(13.0, below)[()], at(13.0, below + math.log(13))[()]
+        riser = Line(a, b, stroke_color=WHITE, stroke_width=8)
         bracket = VMobject(stroke_color=WHITE, stroke_width=3).set_points_as_corners(
             [a + 0.1 * RIGHT, a + 0.2 * RIGHT, b + 0.2 * RIGHT, b + 0.1 * RIGHT])
-        note = Tex(r'\log 13', font_size=34).next_to(bracket, RIGHT, buff=0.12)
-        self.play(FadeIn(bracket), FadeIn(note), run_time=0.8)
+        note = Tex(r'\log(p)', font_size=34).next_to(bracket, RIGHT, buff=0.12)
+        self.play(FadeIn(riser), FadeIn(bracket), FadeIn(note), run_time=0.8)
         self.wait(1.2)
-        self.play(FadeOut(bracket), FadeOut(note), run_time=0.6)
+        self.play(FadeOut(riser), FadeOut(bracket), FadeOut(note), run_time=0.6)
 
         # Riemann's explicit formula, with more and more zeros
         gamma = zeta_zeros(self.ZEROS)
@@ -1927,4 +1939,7 @@ class PrimeCounting(Scene):
                   rate_func=lambda u: smooth(u) ** 1.5)
         formula.clear_updaters()
         pairs.clear_updaters()
+        # the staircase under it goes: the two no longer fight over the same pixels
+        psi_curve.clear_updaters()
+        self.play(FadeOut(psi_curve), run_time=1.0)
         self.wait(2.0)

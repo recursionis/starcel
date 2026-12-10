@@ -249,8 +249,8 @@ class Rings:
         if mat is None:             # plain circles, but something to see
             if not Rings.warned:
                 ue.log_warning(f'manim_render: {RINGS_MATERIAL} is missing, so rings '
-                               'are not bent; run ue_math.manim_render.'
-                               'build_rings_material.build() in the editor')
+                               'are not bent; run '
+                               'materials.build_rings_material.build() in the editor')
                 Rings.warned = True
             mid = pc.make_mid(self.comp, 0, (1.0, 1.0, 1.0, 0.5))
             mid.set_material_scalar_parameter('Emissive', EMISSIVE)

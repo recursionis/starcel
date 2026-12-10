@@ -526,6 +526,38 @@ class MoreGanjaExamples(unittest.TestCase):
                              else 'reflection in a ' + name)
             self.assertGreater(sum(len(p.pts) for p in pr if p.kind == 'cloud'), 60, name)
 
+    def test_reflections_2d_and_1d(self):
+        alg, versors = ga_graph._reflection_versors_2d()
+        pts, img = ga_graph.versor_cloud(versors['identity'], 50, (2.0, 2.0))
+        np.testing.assert_allclose(img, pts, atol=1e-9)
+        pts, img = ga_graph.versor_cloud(versors['line'], 50, (2.0, 2.0))    # y = 0
+        np.testing.assert_allclose(img, pts * [1, -1], atol=1e-9)
+        pts, img = ga_graph.versor_cloud(versors['circle'], 50, (2.0, 2.0))  # unit circle
+        np.testing.assert_allclose(img, pts / (pts * pts).sum(1)[:, None], atol=1e-9)
+        alg, versors = ga_graph._reflection_versors_1d()
+        for v in versors.values():                   # nothing leaves the x axis
+            self.assertFalse(any(k & 0b10 for k, x in v.items() if abs(x) > 1e-12))
+        pts, img = ga_graph.versor_cloud(versors['pair'], 50, (2.0, 0.0))    # +-1
+        np.testing.assert_allclose(pts[:, 1], 0)
+        np.testing.assert_allclose(img[:, 0], 1 / pts[:, 0], atol=1e-9)
+        np.testing.assert_allclose(img[:, 1], 0, atol=1e-9)
+        pts, img = ga_graph.versor_cloud(versors['flat point'], 50, (2.0, 0.0))
+        np.testing.assert_allclose(img, -pts, atol=1e-9)
+        for make, names in ((ga_graph.cga2d_reflections, ga_graph.REFLECTIONS_2D),
+                            (ga_graph.cga1d_reflections, ga_graph.REFLECTIONS_1D)):
+            alg, subjects, opts, _ = self.subjects(make, .3)
+            self.assertEqual(draw(alg, *subjects, **opts)[0].text, 'identity')  # default
+            for name in names:
+                alg, subjects, opts, _ = self.subjects(
+                    lambda clock: make(clock, reflection=name, n=40), .3)
+                pr = draw(alg, *subjects, **opts)
+                self.assertEqual(pr[0].text, 'identity' if name == 'identity'
+                                 else 'reflection in a ' + name)
+                clouds = [p.pts for p in pr if p.kind == 'cloud']
+                self.assertGreater(sum(map(len, clouds)), 30, name)
+                if make is ga_graph.cga1d_reflections:
+                    self.assertTrue(all(np.allclose(c[:, 1:], 0) for c in clouds))
+
     def test_circular_spline_is_smooth(self):
         for seed in range(5):
             alg, subjects, opts = ga_graph.pga3d_circular_spline(seed=seed)
@@ -783,20 +815,20 @@ class View(unittest.TestCase):
     def test_reflections_resume_with_the_next_one(self):
         g, clock, _ = self.played(ga_graph.cga3d_reflections, n=40)
         label = lambda: [p.text for p in g.prims if p.kind == 'text'][0]
-        self.assertEqual(label(), 'reflection in a sphere')
+        self.assertEqual(label(), 'identity')
         g.click()                                             # starts it
-        self.assertEqual((g.state, label()), ('playing', 'reflection in a sphere'))
+        self.assertEqual((g.state, label()), ('playing', 'identity'))
         g.click()                                             # pauses it
-        self.assertEqual((g.state, label()), ('paused', 'reflection in a sphere'))
+        self.assertEqual((g.state, label()), ('paused', 'identity'))
         g.click()                                             # the next one plays
-        self.assertEqual((g.state, label()), ('playing', 'reflection in a plane'))
+        self.assertEqual((g.state, label()), ('playing', 'reflection in a sphere'))
         for _ in range(len(ga_graph.REFLECTIONS) - 2):
             g.click()
             g.click()
+        self.assertEqual((g.state, label()), ('playing', 'reflection in a point'))
+        g.click()
+        g.click()
         self.assertEqual((g.state, label()), ('playing', 'identity'))
-        g.click()
-        g.click()
-        self.assertEqual((g.state, label()), ('playing', 'reflection in a sphere'))
 
     def test_the_identity_moves_too(self):
         """Its points stay put, as their images are themselves: they grow and
@@ -852,6 +884,41 @@ class View(unittest.TestCase):
             self.aim(g, m, (0, 1, 0), False)               # let go
             self.aim(g, m, (0, 1.5, 0), False)
             np.testing.assert_allclose(g.model.position(B), [1.5, .5, 0], atol=1e-6)
+
+    def test_points_without_a_coordinate_drag_in_their_plane(self):
+        """kingdon can't add a key in place: a 3D point made without e3 stays
+        at z = 0, and the mouse drags it along that plane."""
+        flat = lambda x, y: P3.vector(e0=1, e1=x, e2=y).dual()
+        for alg, A, B, at in (
+                (P3, pt3(0, 0, 0), flat(1, 0), (1.5, .5, 0)),
+                (C3, up(C3, 0, 0, 0), C3.vector(e1=1, e2=0, e4=0, e5=1), (1.5, .5, 0))):
+            g = self.view(alg, A, B, lambda: [A, B], A)
+            self.assertTrue(g.model.is_draggable(B))
+            m = ga_graph.Mouse()
+            self.aim(g, m, (1, 0, 0), True)
+            self.assertIs(m.held[1]['mv'], B)
+            self.aim(g, m, at, True)
+            np.testing.assert_allclose(g.model.position(B), at, atol=1e-6)
+            g.model.move_point(B, np.array([.2, .3, .9]))        # off its plane
+            np.testing.assert_allclose(g.model.position(B), [.2, .3, 0], atol=1e-9)
+        ideal = P3.vector(e1=1, e2=1).dual()                   # no weight: not a point
+        self.assertFalse(self.view(P3, lambda: [ideal]).model.is_draggable(ideal))
+
+    def test_circular_spline_points_drag(self):
+        alg, subjects, opts = ga_graph.pga3d_circular_spline(seed=2)
+        g = self.view(alg, *subjects, **opts)
+        held = [s['mv'] for s in g._pool['point'] if s['mv'] is not None]
+        want = subjects[0].points + [subjects[0].seed]
+        self.assertEqual(len(held), len(want))
+        self.assertTrue(all(any(h is w for h in held) for w in want))
+        p2 = subjects[0].points[2]
+        before = [p.pts.copy() for p in g.prims if p.kind == 'segment']
+        m = ga_graph.Mouse()
+        self.aim(g, m, g.model.position(p2), True)
+        self.aim(g, m, (.1, -.4, 0), True)
+        np.testing.assert_allclose(g.model.position(p2), [.1, -.4, 0], atol=1e-6)
+        after = [p.pts for p in g.prims if p.kind == 'segment']
+        self.assertFalse(all(np.allclose(a, b) for a, b in zip(before, after)))
 
     def shift_world(self, g, *d):
         """What UWorld::SetNewWorldOrigin does"""

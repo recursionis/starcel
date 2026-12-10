@@ -12,7 +12,7 @@ wall with a 90 deg FOV; no pawn is possessed, so there is no flying around.
 The mouse cursor is on for clicking.
 
 Usage:
-    Run build_hacker_material.build() and build_hacker_level.build() once in
+    Run materials.build_hacker_material.build() and build_hacker_level.build() once in
     the editor (see their docstrings). That places a BP_PyActorEmpty with
         PythonModule = maps.hacker_map.pyactor_main
         PythonClass  = Main

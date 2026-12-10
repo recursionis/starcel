@@ -19,7 +19,7 @@ frame that they change, and Emissive (1). WARP and COLOR are rings.warp() and
 rings.colors() in HLSL: change one, change the other.
 
 Run once in the editor (not during Play), from the Python console:
-    import ue_math.manim_render.build_rings_material as b; b.build()
+    import materials.build_rings_material as b; b.build()
 Running it again rebuilds the graph in place. Until then stage.Rings shows the
 rings unbent (plain circles) and logs a warning.
 """

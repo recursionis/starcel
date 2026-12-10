@@ -27,7 +27,7 @@ ASSIMP_DIR = os.path.abspath(os.path.join(
     os.path.dirname(os.path.abspath(__file__)), '..', '..', 'Plugins',
     'RuntimeMeshLoader', 'ThirdParty', 'assimp', 'bin'))
 
-_VERSION = 1            # change when the output changes, to drop the cache
+_VERSION = 3            # change when the output changes, to drop the cache
 # aiProcess_ JoinIdenticalVertices, Triangulate, GenSmoothNormals, SortByPType
 _FLAGS = 0x2 | 0x8 | 0x40 | 0x8000
 _EXE_FLAGS = ['-jiv', '-tri', '-gsn', '-sbpt']
@@ -54,18 +54,23 @@ def to_glb(path):
 
     handle, raw = tempfile.mkstemp(suffix='.glb', dir=folder)
     os.close(handle)
+    source, embedded, fixed = path, {}, None
     try:
+        if ext == '.fbx':
+            fixed, embedded = _fbx_prepare(path, folder)
+            source = fixed or path
         exe = os.path.join(ASSIMP_DIR, 'assimp.exe')
         if os.path.isfile(exe):
-            _convert_exe(exe, path, raw)
+            _convert_exe(exe, source, raw)
         else:
-            _convert_dll(os.path.join(ASSIMP_DIR, 'assimp-vc142-mt.dll'), path, raw)
+            _convert_dll(os.path.join(ASSIMP_DIR, 'assimp-vc142-mt.dll'), source, raw)
         _finish(raw, os.path.dirname(path),
-                fbx_unit(path) if ext == '.fbx' else 1.0)
+                fbx_unit(path) if ext == '.fbx' else 1.0, embedded)
         os.replace(raw, out)
     finally:
-        if os.path.exists(raw):
-            os.remove(raw)
+        for temp in (raw, fixed):
+            if temp and os.path.exists(temp):
+                os.remove(temp)
     return out
 
 
@@ -149,21 +154,135 @@ def _write_glb(path, doc, binary):
         f.write(struct.pack('<I4s', len(binary), b'BIN\x00') + binary)
 
 
-def _finish(path, source_dir, unit):
+def _fbx_nodes(data):
+    """The node tree of a binary .fbx: [(name, name_offset, props, children)],
+    props [(type, value)] with arrays as None. [] for an ascii .fbx."""
+    if not data.startswith(b'Kaydara FBX Binary'):
+        return []
+    wide = struct.unpack_from('<I', data, 23)[0] >= 7500
+    head = '<QQQ' if wide else '<III'
+    head_size = struct.calcsize(head)
+    sizes = {'Y': 2, 'C': 1, 'I': 4, 'F': 4, 'D': 8, 'L': 8}
+
+    def read(i, stop):
+        nodes = []
+        while i + head_size < stop:
+            end, count, _ = struct.unpack_from(head, data, i)
+            if end == 0:
+                break
+            name_at = i + head_size + 1
+            name = data[name_at:name_at + data[i + head_size]].decode('latin1')
+            j = name_at + data[i + head_size]
+            props = []
+            for _ in range(count):
+                kind = chr(data[j])
+                j += 1
+                if kind in sizes:
+                    props.append((kind, data[j:j + sizes[kind]]))
+                    j += sizes[kind]
+                elif kind in 'SR':
+                    size = struct.unpack_from('<I', data, j)[0]
+                    props.append((kind, data[j + 4:j + 4 + size]))
+                    j += 4 + size
+                else:                                   # array
+                    props.append((kind, None))
+                    j += 12 + struct.unpack_from('<I', data, j + 8)[0]
+            nodes.append((name, name_at, props, read(j, end)))
+            i = end
+        return nodes
+    return read(27, len(data))
+
+
+def _fbx_prepare(path, folder):
+    """(copy for assimp or None, {texture file name: bytes} embedded in it).
+
+    assimp drops a whole material when its MultiLayer flag is a bool rather
+    than an int (three.js's exporter writes bools) and leaves the mesh grey,
+    so the copy renames those flags - same length, so no offsets move."""
+    with open(path, 'rb') as f:
+        data = bytearray(f.read())
+    try:
+        tree = _fbx_nodes(data)
+    except (struct.error, IndexError):
+        return None, {}
+    embedded, patched = {}, False
+    stack = list(tree)
+    while stack:
+        name, name_at, props, children = stack.pop()
+        stack.extend(children)
+        if name == 'MultiLayer' and props and props[0][0] == 'C':
+            data[name_at + len(name) - 1] = ord('_')
+            patched = True
+        elif name == 'Video':
+            fields = {n: p[0][1] for n, _, p, _ in children
+                      if p and p[0][0] in 'SR'}
+            content = fields.get('Content')
+            if not content:
+                continue
+            for key in ('RelativeFilename', 'Filename'):
+                file_name = fields.get(key, b'').decode('utf8', 'replace')
+                if file_name:
+                    embedded[_base_name(file_name)] = bytes(content)
+    if not patched:
+        return None, embedded
+    handle, fixed = tempfile.mkstemp(suffix='.fbx', dir=folder)
+    with os.fdopen(handle, 'wb') as f:
+        f.write(data)
+    return fixed, embedded
+
+
+def _base_name(uri):
+    return unquote(uri).replace('\\', '/').rsplit('/', 1)[-1].lower()
+
+
+def _flip_uvs(doc, binary):
+    """v -> 1 - v on every texture coordinate. assimp keeps UVs with the origin
+    bottom-left and its glb exporter writes them as they are, but glTF's origin
+    is top-left, so every texture came out upside down on the model."""
+    done = set()
+    for mesh in doc.get('meshes', []):
+        for primitive in mesh.get('primitives', []):
+            for name, index in primitive.get('attributes', {}).items():
+                if not name.startswith('TEXCOORD_') or index in done:
+                    continue
+                done.add(index)
+                accessor = doc['accessors'][index]
+                if (accessor.get('componentType') != 5126       # float
+                        or 'bufferView' not in accessor):
+                    continue
+                view = doc['bufferViews'][accessor['bufferView']]
+                start = view.get('byteOffset', 0) + accessor.get('byteOffset', 0)
+                stride = view.get('byteStride') or 8
+                for i in range(accessor['count']):
+                    at = start + i * stride + 4
+                    struct.pack_into('<f', binary, at,
+                                     1.0 - struct.unpack_from('<f', binary, at)[0])
+                if 'min' in accessor and 'max' in accessor:
+                    low, high = accessor['min'][1], accessor['max'][1]
+                    accessor['min'][1], accessor['max'][1] = 1.0 - high, 1.0 - low
+
+
+def _finish(path, source_dir, unit, embedded=None):
     """Put the textures inside the glb, which is in another folder than the
-    model, and scale it to metres."""
+    model, and scale it to metres. *embedded*: {file name: bytes} for
+    textures that live inside the model file rather than next to it."""
     doc, binary = _read_glb(path)
     binary = bytearray(binary)
     views = doc.setdefault('bufferViews', [])
+    _flip_uvs(doc, binary)
     for image in doc.get('images', []):
         uri = image.get('uri')
         if not uri or uri.startswith('data:'):
             continue
         found = _find_texture(uri, source_dir)
-        if found is None:
+        if found is not None:
+            with open(found, 'rb') as f:
+                data = f.read()
+        elif embedded and _base_name(uri) in embedded:
+            found = _base_name(uri)
+            data = embedded[found]
+        else:
             continue
-        with open(found, 'rb') as f:
-            data = f.read()
         binary += b'\x00' * (-len(binary) % 4)
         views.append({'buffer': 0, 'byteOffset': len(binary),
                       'byteLength': len(data)})

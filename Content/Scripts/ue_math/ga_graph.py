@@ -306,8 +306,19 @@ class Model:
             return False
         if len(p) != 1 or p[0].kind != 'point':
             return False
-        return set(self._point_items(np.zeros(3)) if self.kind == 'cga' else
-                   (self.pss ^ b for b in self.bits)) <= set(mv.keys())
+        # kingdon's keys are fixed: a point made without some coordinate (no e3,
+        # say) can't leave the plane where it is 0, but moves in that plane
+        return self._weight_keys() <= set(mv.keys()) and any(self._free_axes(mv))
+
+    def _weight_keys(self) -> set:
+        """Keys a finite point has at the origin: e123 in 3D PGA, e4 e5 in CGA."""
+        return {k for k, v in self._point_items(np.zeros(3)).items() if v != 0}
+
+    def _free_axes(self, mv: MultiVector) -> List[bool]:
+        """Per coordinate: can *mv* hold it, i.e. has it every key it changes?"""
+        keys, origin = set(mv.keys()), self._point_items(np.zeros(3))
+        return [{k for k, v in self._point_items(np.eye(3)[i]).items()
+                 if v != origin.get(k, 0.0)} <= keys for i in range(self.d)]
 
     def _point_items(self, xyz) -> dict:
         xyz = np.asarray(xyz, float)[:self.d]
@@ -321,7 +332,10 @@ class Model:
         return {b: v[i] for i, b in enumerate(self.bits)}
 
     def move_point(self, mv: MultiVector, xyz) -> None:
-        """Write a new position into *mv* in place."""
+        """Write a new position into *mv* in place. Coordinates it has no keys
+        for stay 0: the point slides along the plane (or line) it is held to."""
+        xyz = np.array(xyz, float)[:self.d]
+        xyz[~np.array(self._free_axes(mv))] = 0.0
         items = self._point_items(xyz)
         values = mv._values
         if isinstance(values, np.ndarray) and values.dtype.kind != 'f':
@@ -1562,10 +1576,19 @@ class UnrealGraph:
         c = self.factory.origin
         return np.array([c.x, c.y, c.z], float), self.opts['clip'] * self._unit
 
-    def _plane_normal(self):
-        """World normal of the plane 2D points live in; None in 3D."""
-        return (None if self.model.d == 3
-                else self.tilt @ _ORIENT[self.opts['orientation']][:, 2])
+    def _plane_normal(self, slot=None):
+        """World normal of the plane 2D points live in. In 3D that of the plane
+        *slot*'s point is held to (made without one coordinate), else None."""
+        o = _ORIENT[self.opts['orientation']]
+        if self.model.d != 3:
+            return self.tilt @ o[:, 2]
+        if slot is None or slot.get('mv') is None:
+            return None
+        held = [i for i, free in enumerate(self.model._free_axes(slot['mv'])) if not free]
+        if len(held) != 1:
+            return None
+        n = self.tilt @ o @ np.linalg.inv(self.model.view[0]).T[:, held[0]]
+        return n / np.linalg.norm(n)
 
     def replace_all(self, resized=False):
         """Redraw after the origin, tilt or (resized) scale changed."""
@@ -1718,7 +1741,9 @@ class Mouse:
         if pressed and found is not None:
             g, slot = found
             at = g.point_at(slot) - g._origin()
-            normal = g._plane_normal()
+            normal = g._plane_normal(slot)
+            if normal is not None and g.model.d == 3 and abs(normal @ forward) < 0.15:
+                normal = None        # its plane seen edge on: move_point projects instead
             self.normal = forward if normal is None else normal
             self.point = self.last = at
             hit = self._on_plane(origin - g._origin(), direction)
@@ -2264,6 +2289,8 @@ def cga3d_spherical_robot(clock=time.monotonic):
 # _Sections.clouds).
 
 REFLECTIONS = ('identity', 'sphere', 'plane', 'circle', 'line', 'pair', 'point')
+REFLECTIONS_2D = ('identity', 'circle', 'line', 'pair', 'point')
+REFLECTIONS_1D = ('identity', 'pair', 'flat point', 'point')
 
 
 def _reflection_versors():
@@ -2279,9 +2306,42 @@ def _reflection_versors():
                      circle=circle, line=unit(line), pair=pair, point=no.dual())
 
 
+def _cga2d():
+    alg = Algebra(3, 1)
+    ni = alg.vector(e3=1, e4=1)
+    no = alg.vector(e3=-0.5, e4=0.5)
+
+    def up(x=0.0, y=0.0):
+        return no + alg.vector(e1=x, e2=y) + 0.5 * (x*x + y*y) * ni
+    return alg, ni, no, up
+
+
+def _reflection_versors_2d():
+    """The 3D ones a dimension down: the unit circle is the sphere, the x axis
+    the plane, and the pair where the circle meets the y axis."""
+    alg, ni, no, up = _cga2d()
+    circle = (up() - 0.5 * ni).dual()
+    line = no ^ up(1.0) ^ ni
+    pair = circle & (no ^ up(0.0, 1.0) ^ ni)
+    return alg, dict(identity=alg.multivector(e=1.0), circle=circle, line=line,
+                     pair=pair, point=no.dual())
+
+
+def _reflection_versors_1d():
+    """1D CGA, Algebra(2, 1), as the x axis of 2D CGA: built from e1 e3 e4 only,
+    dualized by their pseudoscalar. Its sphere is the pair +-1 and its plane the
+    flat point no^ni at the origin."""
+    alg, ni, no, up = _cga2d()
+    I = alg.blades.e134
+    dual = lambda x: (x * ~I / (I * ~I).e).grade(2)      # x is a vector
+    return alg, {'identity': alg.multivector(e=1.0), 'pair': dual(up() - 0.5 * ni),
+                 'flat point': no ^ ni, 'point': dual(no)}
+
+
 def versor_cloud(versor, n=600, ranges=(2.0, 2.0, 2.0), seed=1):
     """(points, images): ganja's seeded sample of the box, and M x ~M of each,
-    both (n, 3). Images at infinity are nan."""
+    both (n, d) for d = len(ranges), the versor's CGA of dD. Images at infinity
+    are nan. A range of 0 keeps that coordinate 0 (a lower dimensional cloud)."""
     seed = [seed]
 
     def random():                               # ganja's
@@ -2290,39 +2350,41 @@ def versor_cloud(versor, n=600, ranges=(2.0, 2.0, 2.0), seed=1):
         return x - math.floor(x)
     pts = np.array([[random() * 2 * r - r for r in ranges] for _ in range(n)])
     alg = versor.algebra
+    d = len(ranges)
     q = (pts * pts).sum(1) * 0.5
-    X = alg.vector(np.vstack([pts.T, q - 0.5, q + 0.5]))   # e1 e2 e3 e4 e5
+    X = alg.vector(np.vstack([pts.T, q - 0.5, q + 0.5]))   # e1 .. ed e+ e-
     Y = versor * X * ~versor
-    d = dict(Y.grade(1).items())
-    c = [np.broadcast_to(np.asarray(d.get(1 << i, 0.0), float), (n,)) for i in range(5)]
-    w = c[4] - c[3]
+    items = dict(Y.grade(1).items())
+    c = [np.broadcast_to(np.asarray(items.get(1 << i, 0.0), float), (n,))
+         for i in range(d + 2)]
+    w = c[d + 1] - c[d]
     with np.errstate(divide='ignore', invalid='ignore'):
-        img = np.stack(c[:3], 1) / w[:, None]
+        img = np.stack(c[:d], 1) / w[:, None]
     img[np.abs(w) < 1e-9] = np.nan
     return pts, img
 
 
-def cga3d_reflections(clock=time.monotonic, reflection=None, period=None, n=625):
-    alg, versors = _reflection_versors()
-    ni = alg.vector(e4=1, e5=1)
-    no = alg.vector(e4=-0.5, e5=0.5)
+def _reflections_scene(alg, versors, names, ranges, clock, reflection, period, n,
+                       first, extra=()):
+    """The animated cloud of cga3d_reflections, for the CGA *alg* of
+    len(ranges)D; *first* is the index into *names* it starts with."""
     clouds = {}
     phase = np.array([((math.sin(i + 1) * 10000) % 1) for i in range(n)])
-    pick = [1]               # into REFLECTIONS: the sphere first, the identity moves nothing
+    pick = [first]
 
     def click():
-        pick[0] = (pick[0] + 1) % len(REFLECTIONS)
+        pick[0] = (pick[0] + 1) % len(names)
 
     def scene():
         t = clock()
         if reflection:
             name = reflection
         elif period:
-            name = REFLECTIONS[int(t / period) % len(REFLECTIONS)]
+            name = names[int(t / period) % len(names)]
         else:
-            name = REFLECTIONS[pick[0]]
+            name = names[pick[0]]
         if name not in clouds:
-            clouds[name] = versor_cloud(versors[name], n)
+            clouds[name] = versor_cloud(versors[name], n, ranges)
         pts, img = clouds[name]
         # ganja: each particle goes from its place half way to its image, then
         # starts again. It fades in and out, which hides the jump back (and is
@@ -2336,8 +2398,40 @@ def cga3d_reflections(clock=time.monotonic, reflection=None, period=None, n=625)
         cloud = alg.vector(np.vstack([p.T, q - 0.5, q + 0.5]))
         size = np.sqrt(np.sin(np.pi * age[keep]))           # full size most of its life
         return [0xFF0000, f'reflection in a {name}' if name != 'identity'
-                else 'identity', 0xC0CC0000, Particles(cloud, size)]
+                else 'identity', *extra, 0xC0CC0000, Particles(cloud, size)]
     scene.click = click
+    return scene
+
+
+def cga3d_reflections(clock=time.monotonic, reflection=None, period=None, n=625):
+    alg, versors = _reflection_versors()
+    scene = _reflections_scene(alg, versors, REFLECTIONS, (2.0, 2.0, 2.0), clock,
+                               reflection, period, n, first=0)
+    return alg, [scene], dict(conformal=True, gl=True, animate=True, alpha=1,
+                              pointRadius=3.0)
+
+
+# 2D and 1D CGA: reflections (animated)
+#
+# cga3d_reflections a dimension or two down. All three start with the identity: a still
+# cloud of points that grow and shrink. Click the sphere for the next versor, as
+# there. The 1D one is drawn on the x axis of 2D CGA (the graph has no 1D
+# renderer): its points and versors have no e2, so they stay on the axis.
+
+def cga2d_reflections(clock=time.monotonic, reflection=None, period=None, n=300):
+    alg, versors = _reflection_versors_2d()
+    scene = _reflections_scene(alg, versors, REFLECTIONS_2D, (2.0, 2.0), clock,
+                               reflection, period, n, first=0)
+    return alg, [scene], dict(conformal=True, gl=True, animate=True, alpha=1,
+                              pointRadius=3.0)
+
+
+def cga1d_reflections(clock=time.monotonic, reflection=None, period=None, n=60):
+    alg, versors = _reflection_versors_1d()
+    end = lambda x: alg.vector(e1=x, e3=x * x / 2 - 0.5, e4=x * x / 2 + 0.5)
+    axis = (0x888888, [end(-2.0), end(2.0)])            # the line it lives on
+    scene = _reflections_scene(alg, versors, REFLECTIONS_1D, (2.0, 0.0), clock,
+                               reflection, period, n, first=0, extra=axis)
     return alg, [scene], dict(conformal=True, gl=True, animate=True, alpha=1,
                               pointRadius=3.0)
 
@@ -2405,7 +2499,8 @@ EXAMPLES = {f.__name__: f for f in (
     pga2d_triangle, cga3d_points_spheres_planes, cga3d_project_reject,
     pga3d_distances_and_angles, pga3d_points_and_lines, pga3d_rigid_body,
     pga3d_rotor_estimation, cga3d_delta_robot, cga3d_spherical_robot,
-    cga3d_reflections, pga3d_circular_spline)}
+    cga3d_reflections, cga2d_reflections, cga1d_reflections,
+    pga3d_circular_spline)}
 
 
 def show(name, button=True, **options):

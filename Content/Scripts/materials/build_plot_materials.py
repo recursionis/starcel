@@ -15,7 +15,7 @@ Graph
                 inside a translucent curve at every joint
 
 Run once in the editor (not during Play), from the Python console:
-    import ue_math.build_plot_materials as b; b.build()
+    import materials.build_plot_materials as b; b.build()
 Running it again rebuilds the graphs in place.
 """
 

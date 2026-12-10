@@ -9,7 +9,7 @@ stays a single glowing green:
     tex_mid(smc, tex, strength)  textured "Screen Cube" faces (PIL images)
 
 Materials: /Game/Materials/M_HackerGlow and M_HackerGlowTex are built once
-in the editor by build_hacker_material.py. If they are missing, the helpers
+in the editor by materials/build_hacker_material.py. If they are missing, the helpers
 fall back to M_Color / M_TextureUnlit (both have 'Emissive Multiplier'), so
 the map still runs green, just lit instead of unlit.
 
@@ -195,11 +195,11 @@ def _glow_material():
     if not _logged_mat:
         _logged_mat = True
         if mat is None:
-            warn('no glow material found (run build_hacker_material.build())')
+            warn('no glow material found (run materials.build_hacker_material.build())')
         else:
             log(f'glow material: {name}'
                 + ('' if name == 'M_HackerGlow' else
-                   '  (fallback - run build_hacker_material.build() for unlit glow)'))
+                   '  (fallback - run materials.build_hacker_material.build() for unlit glow)'))
     return mat
 
 

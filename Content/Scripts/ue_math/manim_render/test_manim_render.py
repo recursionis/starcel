@@ -680,7 +680,7 @@ class Rings(unittest.TestCase):
         import re
         import types
         from unittest import mock
-        from ue_math.manim_render import build_rings_material as b
+        from materials import build_rings_material as b
         calls = []
 
         class Obj:

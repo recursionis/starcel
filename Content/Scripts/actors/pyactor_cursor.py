@@ -28,7 +28,10 @@ class PyActorCursor:
 
     BLINK_RATE = 1.0
     BLINK = True
-    CURSOR_MAT_PATH = '/Game/Materials/M_Color_Translucent.M_Color_Translucent'
+    # Light core + dark outline, visible on black, white and grey; built by
+    # materials.build_cursor_material. Until it exists, FALLBACK_MAT_PATH is used.
+    CURSOR_MAT_PATH = '/Game/Materials/M_CursorContrast.M_CursorContrast'
+    FALLBACK_MAT_PATH = '/Game/Materials/M_Color_Translucent.M_Color_Translucent'
     MESH_COMPONENT = 'Cube'
     COLOR = None        # (r, g, b) for the material's 'Color'; None = its default
 
@@ -94,7 +97,7 @@ class PyActorCursor:
             self._smc = find_component(self.uobject, self.MESH_COMPONENT)
             if self._smc is not None and Material is not None:
                 try:
-                    mat = ue.load_object(Material, self.CURSOR_MAT_PATH)
+                    mat = self._load_material()
                     mid = self._smc.create_material_instance_dynamic(mat)
                     if self.COLOR is not None:
                         mid.set_material_vector_parameter(
@@ -115,6 +118,17 @@ class PyActorCursor:
             except Exception:
                 pass
 
+    def _load_material(self):
+        for path in (self.CURSOR_MAT_PATH, self.FALLBACK_MAT_PATH):
+            try:
+                mat = ue.load_object(Material, path)
+            except Exception:
+                mat = None
+            if mat is not None:
+                return mat
+            ue.log_warning(f'PyActorCursor: no material at {path}')
+        raise RuntimeError('no cursor material')
+
 
 class PyActorHighlight(PyActorCursor):
     """Selection-highlight bar: same mesh + translucent material as the
@@ -122,4 +136,5 @@ class PyActorHighlight(PyActorCursor):
     positions these directly (SetActorHiddenInGame / set_actor_*)."""
 
     BLINK = False
+    CURSOR_MAT_PATH = PyActorCursor.FALLBACK_MAT_PATH
     COLOR = (0.15, 0.35, 0.9)   # light blue, like a desktop text selection

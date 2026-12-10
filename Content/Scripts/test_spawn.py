@@ -399,7 +399,7 @@ _TEST_Y_SPAN = {
     'test_change_background': 200, # nothing spawned, the sky changes
     'test_camera_settings': 2600,  # the camera settings table, columns along +Y
     'test_coroutines':    14000,   # 8 demos, ~1450 each + 250 gaps (demos.total_width)
-    'test_ga_graph':       6800,   # 11 graphs, 600 stride from +300, each +-200 (+-400 at scale=2) -> +6500
+    'test_ga_graph':       8000,   # 13 graphs, 600 stride from +300, each +-200 (+-400 at scale=2) -> +7700
     'test_note_graph':     3000,   # vault graph centred at +1500, 95% of notes within 1200
     'test_file_explorer':  3500,   # 21 rows × 120 cell_spacing = 2520 actual
     'test_3d_table_resize': 2000,  # 3x3x3 cells (~300) + axis labels can extend past 1000

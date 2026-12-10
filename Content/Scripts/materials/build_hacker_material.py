@@ -21,7 +21,7 @@ Parameter names match M_Color / M_TextureUnlit ('Color', 'Texture',
 these haven't been built yet.
 
 Run once in the editor (not during Play), from the Python console:
-    import importlib, maps.hacker_map.build_hacker_material as b; importlib.reload(b); b.build()
+    import importlib, materials.build_hacker_material as b; importlib.reload(b); b.build()
 Running it again rebuilds both graphs in place.
 """
 

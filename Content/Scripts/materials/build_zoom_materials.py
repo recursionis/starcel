@@ -14,7 +14,7 @@ build_zoom_materials.py - builds the materials of actors.pyactor_zoom_plot
         Front and Back say where the view lies in each image.
 
 Run once in the editor (not during Play), from the Python console:
-    import ue_math.build_zoom_materials as b; b.build()
+    import materials.build_zoom_materials as b; b.build()
 Running it again rebuilds the graphs in place.
 """
 

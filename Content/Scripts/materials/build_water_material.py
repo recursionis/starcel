@@ -22,7 +22,7 @@ to displace — the motion is all in the normal map (no World Position
 Offset).
 
 Run once in the editor (not during Play), from the Python console:
-    import maps.watermap.build_water_material as b; b.build()
+    import materials.build_water_material as b; b.build()
 Running it again rebuilds the graph in place. Then drag M_MovingWater
 onto the plane (or set it in the plane's Materials slot).
 """

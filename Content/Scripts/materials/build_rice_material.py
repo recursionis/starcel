@@ -21,7 +21,7 @@ from the mesh bounds, so the icon stays square and centred whatever way
 the grain was imported.
 
 Run once in the editor (not during Play), from the Python console:
-    import maps.rice_bowl.build_rice_material as b; b.build()
+    import materials.build_rice_material as b; b.build()
 Running it again rebuilds the graph in place.
 """
 

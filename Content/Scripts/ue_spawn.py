@@ -2585,7 +2585,7 @@ def spawn_zoom_plot(location=None, orientation='wall_graph', size=300.0,
         proxy.setup()
     except Exception as e:
         ue.log_warning(f'spawn_zoom_plot: {e} (materials missing? run '
-                       'ue_math.build_zoom_materials.build() in the editor)')
+                       'materials.build_zoom_materials.build() in the editor)')
         actor.actor_destroy()
         return None
     return actor
