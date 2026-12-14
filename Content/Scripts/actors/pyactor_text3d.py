@@ -2305,10 +2305,49 @@ class PyActorText3D:
             return
         if cls._has_sel():
             cls._delete_selection()
-        for c in clip:
-            if c == '\r':
-                continue   # CRLF → LF
-            cls._handle_typed_char(c)
+        cls._insert_text(clip.replace('\r', ''))   # CRLF → LF
+
+    @classmethod
+    def _insert_text(cls, s):
+        """Insert *s* at the caret as ONE edit: a single Text set (one Text3D
+        relayout), one style insert and one caret update.  Typing it char by
+        char relayouts the whole Text3D per character — O(n²) for a paste.
+        Every inserted character takes the style a character typed at the
+        caret would get.  Call with no selection (the caller removes it)."""
+        if not s:
+            return
+        actor = cls._get_focused()
+        if actor is None:
+            return
+        try:
+            t3d = actor.get_actor_component(cls.TEXT_COMPONENT_NAME)
+        except Exception:
+            return
+        if t3d is None:
+            return
+        try:
+            text = str(t3d.Text or '')
+        except Exception:
+            text = ''
+        cls._record_undo(actor, t3d, 'type', s[-1], merge=False)
+        idx = max(0, min(cls._string_idx, len(text)))
+        style = cls._typing_style(actor, t3d, text, idx)
+        cls._style_call(t3d, 'InsertCharacterStyles', idx, len(s), style)
+        text = text[:idx] + s + text[idx:]
+        idx += len(s)
+        if cls._pending_style is not None:
+            cls._pending_style = (actor, idx, style)
+        try:
+            t3d.Text = text
+        except Exception as e:
+            ue.log_warning(f'PyActorText3D: failed to set text: {e}')
+            return
+        cls._string_idx = idx
+        cls._anchor = idx
+        cls._end_edit(actor)
+        cls.show_cursor_at(actor, cls._string_idx_to_glyph(text, idx),
+                           string_idx=idx, text=text)
+        cls._update_highlight()
 
     @classmethod
     def _delete_forward(cls):

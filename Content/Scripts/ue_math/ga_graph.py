@@ -30,6 +30,10 @@ The subject list is the one ganja.js (and kingdon's own ``alg.graph``) uses:
                         numbers -> y = f(x) over options['range']
     function(u, v)      same, as a surface; numbers / RGB triples -> heat map
     dict                {name: element}: elements with their names as labels
+    {'motor': M, 'xRange': 1, 'yRange': 1, 'zRange': 1}   (CGA) ganja's motor
+                        particles: a cloud in the box, each point sliding half way
+                        to M x ~M and starting again. M may be a number (1 is the
+                        identity) or any versor; optional 'count' (625 in 3D, 300 in 2D)
 
     PGA (d,0,1), d=2,3     points, lines, planes, ideal points (as arrows)
     CGA (d+1,1), d=2,3     points, point pairs, circles, spheres and flats.
@@ -67,7 +71,7 @@ Dragging anywhere else on a 3D graph turns it around its centre, as in ganja.
 kingdon's own method works too:   alg.graph(A, B, graph_widget=UnrealGraph)
 
 Nothing at module level imports Unreal, so build_scene() runs in any Python.
-Not implemented: ganja's implicit ("up") renderer, motor particles.
+Not implemented: ganja's implicit ("up") renderer.
 
 Examples ported from ganja.js are at the end of this file:
     from ue_math import ga_graph
@@ -187,6 +191,7 @@ class Model:
         self.view = np.eye(3), np.zeros(3)    # both
         self.spin = np.eye(3)                 # their rotation: raw -> pts
         self.lasting = None                   # see _build
+        self.particles = {}                   # motor particle clouds, see _Builder
         conformal = opts.get('conformal')
         if conformal is None:
             conformal = (alg.p, alg.q, alg.r) == (4, 1, 0)
@@ -666,6 +671,8 @@ class _Builder:
             else:
                 drag = o if top and self.model.is_draggable(o) else None
                 self.put(self.model.element(o, self.element_cursor), drag)
+        elif isinstance(o, dict) and 'motor' in o:
+            self.motor_particles(o)
         elif isinstance(o, dict):
             for name, x in o.items():
                 x = _resolve(x)
@@ -680,6 +687,26 @@ class _Builder:
             self.function(o)
         else:
             raise Unsupported(f'cannot draw {type(o).__name__}')
+
+    def motor_particles(self, o):
+        """ganja's {motor, xRange, yRange, zRange[, count]}: a seeded cloud in the
+        box, each particle sliding half way to its image under the versor."""
+        m = self.model
+        if m.kind != 'cga':
+            raise Unsupported('motor particles need CGA (conformal=True)')
+        motor = _resolve(o['motor'])
+        if _is_number(motor):
+            motor = m.alg.multivector(e=float(motor))
+        ranges = tuple(float(o.get(k, 1.0)) for k in ('xRange', 'yRange', 'zRange')[:m.d])
+        n = int(o.get('count', 625 if m.d == 3 else 300))
+        key = (tuple((k, float(v)) for k, v in motor.items()), ranges, n)
+        if key not in m.particles:
+            if len(m.particles) > 16:         # an animated motor: a new cloud each frame
+                m.particles.clear()
+            m.particles[key] = versor_cloud(motor, n, ranges)
+        clock = self.opts['clock'] or time.monotonic
+        p, sizes = particle_frame(*m.particles[key], clock())
+        self.put([Prim('cloud', np.array([_pad3(x) for x in p]), sizes=sizes)])
 
     def guard(self, o, top=False):
         """add(), but one bad subject doesn't lose the rest of the graph."""
@@ -2364,12 +2391,24 @@ def versor_cloud(versor, n=600, ranges=(2.0, 2.0, 2.0), seed=1):
     return pts, img
 
 
+def particle_frame(pts, img, t):
+    """(positions, sizes) of a versor_cloud at time t. ganja: each particle goes
+    from its place half way to its image, then starts again. It fades in and out,
+    which hides the jump back (and is all the identity shows): here it grows and
+    shrinks. Particles whose image is at infinity are left out."""
+    n = len(pts)
+    phase = np.array([((math.sin(i + 1) * 10000) % 1) for i in range(n)])
+    age = (t + phase) % 1.0
+    p = pts + (img - pts) * (age * 0.5)[:, None]
+    keep = np.isfinite(p).all(1)
+    return p[keep], np.sqrt(np.sin(np.pi * age[keep]))   # full size most of its life
+
+
 def _reflections_scene(alg, versors, names, ranges, clock, reflection, period, n,
                        first, extra=()):
     """The animated cloud of cga3d_reflections, for the CGA *alg* of
     len(ranges)D; *first* is the index into *names* it starts with."""
     clouds = {}
-    phase = np.array([((math.sin(i + 1) * 10000) % 1) for i in range(n)])
     pick = [first]
 
     def click():
@@ -2385,18 +2424,9 @@ def _reflections_scene(alg, versors, names, ranges, clock, reflection, period, n
             name = names[pick[0]]
         if name not in clouds:
             clouds[name] = versor_cloud(versors[name], n, ranges)
-        pts, img = clouds[name]
-        # ganja: each particle goes from its place half way to its image, then
-        # starts again. It fades in and out, which hides the jump back (and is
-        # all the identity shows): here it grows and shrinks.
-        age = (t + phase) % 1.0
-        blend = (age * 0.5)[:, None]
-        p = pts * (1 - blend) + img * blend
-        keep = np.isfinite(p).all(1)
-        p = p[keep]
+        p, size = particle_frame(*clouds[name], t)
         q = (p * p).sum(1) * 0.5
         cloud = alg.vector(np.vstack([p.T, q - 0.5, q + 0.5]))
-        size = np.sqrt(np.sin(np.pi * age[keep]))           # full size most of its life
         return [0xFF0000, f'reflection in a {name}' if name != 'identity'
                 else 'identity', *extra, 0xC0CC0000, Particles(cloud, size)]
     scene.click = click

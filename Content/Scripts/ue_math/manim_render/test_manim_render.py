@@ -996,6 +996,23 @@ class Pool(unittest.TestCase):
         self.assertEqual(self.given(), [['a', 'd'], ['b'], ['c']])
         self.assertEqual(self.pool.slots[0].users, {u, w})
 
+    def test_cell_scenes_go_ahead_of_queued_examples(self):
+        def example(name):
+            return dict(self.job(name), path=client.EXAMPLES_PATH)
+        users = [object() for _ in range(7)]
+        jobs = [example('a'), example('b'), example('c'),     # take the processes
+                example('d'), example('e'),                   # wait
+                self.job('cell1'), self.job('cell2')]         # cells, later
+        for j, u in zip(jobs, users):
+            self.pool.submit(j, u)
+        self.assertEqual([j['dir'] for j, _ in self.pool.queue],
+                         ['cell1', 'cell2', 'd', 'e'])
+        self.pool.release(users[0])                 # a is done: first cell next
+        self.pool.release(users[1])
+        self.assertEqual(self.given(), [['a', 'cell1'], ['b', 'cell2'], ['c']])
+        self.pool.release(users[2])
+        self.assertEqual(self.given(), [['a', 'cell1'], ['b', 'cell2'], ['c', 'd']])
+
     def test_dead_process_is_noticed_and_replaced(self):
         u, v = object(), object()
         self.pool.submit(self.job('a'), u)
@@ -1326,7 +1343,7 @@ class World(unittest.TestCase):
 
     def test_example_names_exist(self):
         module = worker.load_module(client.EXAMPLES_PATH)
-        self.assertEqual(len(client.example_names()), 20)
+        self.assertEqual(len(client.example_names()), 21)
         for name in client.example_names():
             self.assertTrue(issubclass(worker.find_scene(module, name), Scene))
 

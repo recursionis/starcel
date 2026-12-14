@@ -73,20 +73,24 @@ _TOOL_NAMES = None
 
 
 def tool_names():
-    """{name: function} defined in ue_spawn and unreal_engine_tools (spawn,
-    spawn_table_actor, find_actor, get_world...), so cell code can call them
-    without importing. Only their own functions/classes, not the modules they
-    import (os, np...)."""
+    """{name: function} defined in constants, unreal_engine_tools and ue_spawn
+    (combinator_table, spawn, spawn_table_actor, find_actor, get_world...),
+    so cell code can call them without importing, plus the constants module
+    itself. Only their own functions/classes, not the modules they import
+    (os, np...)."""
     global _TOOL_NAMES
     if _TOOL_NAMES is None:
         import inspect
         names = {}
-        for mod_name in ('unreal_engine_tools', 'ue_spawn'):   # ue_spawn wins
+        # later ones win: ue_spawn over unreal_engine_tools over constants
+        for mod_name in ('constants', 'unreal_engine_tools', 'ue_spawn'):
             try:
                 mod = __import__(mod_name)
             except Exception as e:
                 ue.log_warning(f'{mod_name} not available to cells: {e}')
                 continue
+            if mod_name == 'constants':
+                names['constants'] = mod
             for name, value in list(vars(mod).items()):
                 # UE objects (enums, UClasses) raise a plain Exception on an
                 # unknown attribute, so only look at real functions/classes

@@ -55,6 +55,7 @@ import numpy as np
 import unreal_engine as ue
 from unreal_engine import FVector, FLinearColor
 
+from .cell_image import CellImage
 from .cell_selection import (NUMBER_FORMATS, Range, Selection, autofill,
                              fill_target, fill_with, line_mover, move_keys,
                              now_cell, now_text, paste_cells, parse_tsv,
@@ -71,9 +72,9 @@ PREVIEW_OPACITY = 0.6
 ACTIVE_THICKNESS = 4.0
 RANGE_THICKNESS = 2.0
 PREVIEW_THICKNESS = 2.0
-HANDLE_SIZE = 14.0
+HANDLE_SIZE = 42.0
 HANDLE_HOVER_SCALE = 1.5
-HANDLE_PICK = 0.012         # radians around the handle that grab it
+HANDLE_PICK = 0.036         # radians around the handle that grab it
 MATERIAL = '/Game/Materials/M_Color_Translucent.M_Color_Translucent'
 
 VK_BACK, VK_TAB, VK_RETURN, VK_ESCAPE, VK_SPACE = 0x08, 0x09, 0x0D, 0x1B, 0x20
@@ -110,7 +111,21 @@ SHORTCUTS = """Table shortcuts (Google Sheets style; cells selected, nothing typ
   Esc                       give the keyboard back"""
 
 _active = None              # the Sheet that has the keyboard
+_history = []               # Sheets in the order last clicked, newest last
+HISTORY_SIZE = 20
 _last_click = (None, None, 0.0)     # renderer, position, time
+
+
+class _Moved(str):
+    """Code of a non-formula cell moved by inserting or deleting rows,
+    columns, layers or cells, with the result it had: write() stores it as
+    it is instead of running it again (moving doesn't change a value, and
+    running could do something, like spawn())."""
+
+    def __new__(cls, code, result, error=None):
+        moved = super().__new__(cls, code)
+        moved.result, moved.error = result, error
+        return moved
 
 
 def _T():
@@ -143,12 +158,44 @@ def _is_valid(actor):
         return False
 
 
-def active():
-    """The Sheet that has the keyboard, or None."""
+def active(back=None):
+    """The Sheet that has the keyboard, or None.
+
+    With *back*, the Sheet of a table clicked before, even after clicking
+    away: active(0) the table clicked last, active(-1) the one clicked
+    before that, active(-2) the one before, ... None when there is no such
+    table (still spawned). Its table is .table, e.g. active(-1).table.
+    """
     global _active
+    if back is not None:
+        _history[:] = [s for s in _history if _alive(s)]
+        i = len(_history) - 1 - abs(int(back))
+        return _history[i] if i >= 0 else None
     if _active is not None and _active.renderer._last_table is None:
         _active.deactivate()
     return _active
+
+
+def _alive(sheet):
+    """*sheet*'s table is still spawned."""
+    r = sheet.renderer
+    if r._last_table is None:
+        return False
+    live_root = getattr(r, '_live_root', None)
+    if live_root is None or getattr(r, '_root', None) is None:
+        return True             # a table without a root actor
+    try:
+        return live_root() is not None
+    except Exception:
+        return False
+
+
+def _remember(sheet):
+    """Note *sheet* as the table clicked last (see active)."""
+    if sheet in _history:
+        _history.remove(sheet)
+    _history.append(sheet)
+    del _history[:-HISTORY_SIZE]
 
 
 def forget(renderer=None):
@@ -166,6 +213,8 @@ def forget(renderer=None):
             pass
     if renderer is None or _last_click[0] is renderer:
         _last_click = (None, None, 0.0)
+    _history[:] = [s for s in _history
+                   if renderer is not None and s.renderer is not renderer]
 
 
 # ---- Where cells are ----
@@ -508,8 +557,17 @@ class Sheet:
                      zip(self.renderer._last_table.axes, index))
 
     def code_at(self, pos):
+        """A cell's code; for a picture cell its CellImage (a str: its path),
+        so moving, undoing and redoing take the picture along."""
         try:
-            return self.renderer._last_table.get_code(self.index(pos)) or ''
+            table = self.renderer._last_table
+            index = self.index(pos)
+            code = table.get_code(index) or ''
+            cell = (table.cells or {}).get(index)
+            value = getattr(cell, 'raw_value', None)
+            if isinstance(value, CellImage) and code == str(value):
+                return value
+            return code
         except Exception:
             return ''
 
@@ -528,6 +586,7 @@ class Sheet:
             if _active is not None:
                 _active.deactivate()
             _active = self
+        _remember(self)
         from actors.pyactor_global_click import PyActorGlobalClick
         PyActorGlobalClick.set_keyboard_owner(self)
         PyActorGlobalClick.add_unfocus_handler(_on_unfocus)
@@ -843,6 +902,15 @@ class Sheet:
         for pos, code in codes.items():
             index = self.index(pos)
             actor = r._actor_by_index.get(index)
+            if focused is not None and actor is not None and actor is focused:
+                T._unfocus()
+                focused = None
+            if isinstance(code, CellImage) and r.set_picture(index, code):
+                continue
+            if actor is not None and r.is_picture(actor):
+                r.drop_cell(index)      # text (or nothing) takes the picture's place
+                table[index] = CodeResult('')
+                actor = None
             if actor is None:
                 if not code:
                     if index in (table.cells or {}):
@@ -856,8 +924,17 @@ class Sheet:
                 focused = None
             try:
                 component, _ = r._cell_text(actor)
-                component.Text = code
-                r.run_cell(actor, refresh=False)
+                if isinstance(code, _Moved):
+                    # Moved as it is, with its result: not run again
+                    table[index] = CodeResult(str(code), code.result, code.error)
+                    shown = r._display_text(table, index)
+                    shown = str(code) if shown is None else shown
+                    component.Text = shown
+                    r._shown_text[index] = shown
+                    r._showing_code.discard(index)
+                else:
+                    component.Text = str(code)
+                    r.run_cell(actor, refresh=False)
                 r.restyle(index)
             except Exception as e:
                 ue.log_warning(f"Cell selection: {table.position_label(index)}: {e!r}")
@@ -1264,11 +1341,54 @@ class Sheet:
 
     # -- inserting / deleting (the right-click menu, context_menu.py) --
 
-    def insert_lines(self, axis):
+    def insert_lines(self, axis, after=False):
         """Insert as many rows (axis 0) / columns (1) / layers (2) as are
-        selected, before the selection."""
+        selected, before the selection (*after*: after it). A table without
+        that axis gets it, two long: its cells first, a new line behind
+        (a 2D table becomes 3D, its cells layer 𝒜, a new layer ℬ)."""
+        if axis >= len(self.sel.shape):
+            self.add_axes(axis + 1)
+            return
         rng = self.sel.last
-        self.restructure(axis, rng.lo[axis], rng.hi[axis] - rng.lo[axis] + 1)
+        at = rng.hi[axis] + 1 if after else rng.lo[axis]
+        self.restructure(axis, at, rng.hi[axis] - rng.lo[axis] + 1)
+
+    def add_axes(self, ndim):
+        """Insert layer behind on a 1D / 2D table: give it axes up to
+        *ndim*, the last one two long (the cells, then an empty line), and
+        draw it again. Ctrl+Z can't undo it (nor what came before)."""
+        r = self.renderer
+        table = r._last_table
+        if table is None or table.cells is None or hasattr(table, '_zarr_arr'):
+            ue.log_warning("Table: can't add layers to this table")
+            return False
+        rng, active = self.sel.last, self.sel.active
+        new = []
+        while table.ndim < ndim:
+            table.add_dimension()
+            new.append(table.axes[-1].indices[0])
+        table.add_layer() if ndim == 3 else table.add_column()
+        pad = tuple(new)
+
+        def rekey(d):
+            return {tuple(i) + pad: v for i, v in d.items()}
+        for index in list(r._actor_by_index):       # spawned again below
+            r.drop_cell(index)
+        r.cell_formats = rekey(r.cell_formats)
+        r.cell_styles = rekey(r.cell_styles)
+        r.run_counts = rekey(r.run_counts)
+        r.render_table(table, r._last_world_location,
+                       r._last_render_gridlines, r._last_render_text)
+        # Positions changed length: old undo entries no longer apply
+        self._undo, self._redo = [], []
+        self._clip = None
+        self.sel = Selection(self._shape())
+        zeros = (0,) * len(new)
+        self.sel.select_range(Range(rng.lo + zeros, rng.hi + zeros),
+                              active=active + zeros)
+        ue.log(f"Table: now {table.ndim}D, {' x '.join(map(str, table.shape))}")
+        self.changed()
+        return True
 
     def delete_lines(self, axis):
         rng = self.sel.last
@@ -1309,6 +1429,10 @@ class Sheet:
                 continue
             code = self.code_at(pos)
             if code.strip():
+                cell = table.cells[index]
+                if not (cell.formula or code.startswith('=')
+                        or isinstance(code, CellImage)):
+                    code = _Moved(code, cell.raw_value, cell.error)
                 cells[pos] = code
         changes, grow = restructure(cells, axis, at, n, band, self.sel.shape)
         if grow:

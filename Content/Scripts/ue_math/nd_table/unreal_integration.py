@@ -11,6 +11,7 @@ import contextlib
 import numpy as np
 from typing import List, Tuple, Optional, Dict
 from .ndtable import Table, Axis, CodeResult
+from .cell_image import CellImage
 
 import unreal_engine as ue
 from unreal_engine import FVector, FRotator, FTransform
@@ -139,6 +140,12 @@ class UnrealTableRenderer:
     # with Instanced Static Meshes" ticked on its parent.
 
     LABEL_OFFSET = 100.0    # top of a 4D+ block's label above the block (80 high)
+
+    # Cells holding a CellImage show the picture, on this material's
+    # 'Texture' parameter, IMAGE_SCALE UU per pixel (CellImage.size: its
+    # longest side in UU instead)
+    IMAGE_MATERIAL = '/Game/Materials/M_TexturePicture.M_TexturePicture'
+    IMAGE_SCALE = 0.5
     
     def __init__(self,
                  world=None,
@@ -724,6 +731,12 @@ class UnrealTableRenderer:
         if actor is not None:
             return actor
         table = self._last_table
+        try:
+            value = table[index]
+        except Exception:
+            value = None
+        if isinstance(value, CellImage) and self.set_picture(index, value):
+            return self._actor_by_index.get(index)
         text = table.get_code(index)
         shown = self._display_text(table, index)
         if not text.strip() and shown is not None:
@@ -749,6 +762,53 @@ class UnrealTableRenderer:
                 actor.set_actor_location(loc)
             self.adopt(actor)
         return actor
+
+    # Pictures (CellImage cells)
+
+    @staticmethod
+    def is_picture(actor) -> bool:
+        """Does *actor* show a picture rather than text?"""
+        try:
+            return getattr(actor, 'cell_picture', None) is not None
+        except Exception:
+            return False
+
+    def set_picture(self, index, image) -> bool:
+        """Put CellImage *image* into cell *index* and show it there instead
+        of whatever the cell showed. False (nothing changed) if the picture
+        can't be shown."""
+        table = self._last_table
+        # Unrotated, so the new actor joins a turned table the right way round
+        with self._layout_space():
+            old = self._actor_by_index.get(index) or self.empty_cubes.get(index)
+            location = old.get_actor_location() if old is not None else FVector(0, 0, 0)
+            actor = self._spawn_image(image, location)
+            if actor is None:
+                return False
+            table[index] = CodeResult(str(image), image)
+            self.drop_cell(index)
+            self.cell_actors[index] = actor
+            self._attach_cell_data(actor, table, index, str(image))
+            for extra_combo, _, actors, _ in self._blocks:
+                if index[3:] == extra_combo:
+                    actors[index[:3]] = actor
+            self.adopt(actor)
+        return True
+
+    def drop_cell(self, index):
+        """Destroy the actor showing cell *index* (its data stays)."""
+        actor = self._actor_by_index.pop(index, None)
+        if actor is None:
+            return
+        if self.cell_actors.get(index) is actor:
+            del self.cell_actors[index]
+        for extra_combo, _, actors, _ in self._blocks:
+            if index[3:] == extra_combo and actors.get(index[:3]) is actor:
+                del actors[index[:3]]
+        self._shown_text.pop(index, None)
+        self._showing_code.discard(index)
+        self._opened.discard(index)
+        self._destroy_actors([actor])
 
     def edit_empty_cell(self, index):
         """Open an empty cell and move the keyboard focus into it."""
@@ -1021,6 +1081,12 @@ class UnrealTableRenderer:
                 env['camera_settings'] = camera_settings
             except Exception as e:
                 ue.log_warning(f"camera_settings not available: {e}")
+        if 'constants' in code:
+            try:
+                import constants    # constants.combinator_table() without importing
+                env['constants'] = constants
+            except Exception as e:
+                ue.log_warning(f"constants not available: {e}")
         import cell_context     # spawn() without location= lands at this cell
         with cell_context.running(actor):
             result, error = execute_code(code, env)
@@ -1131,7 +1197,14 @@ class UnrealTableRenderer:
             
             if value is None:
                 continue
-            
+
+            if isinstance(value, CellImage):
+                cell_actor = self._spawn_image(value, temp_pos)
+                if cell_actor is not None:
+                    actors[idx] = cell_actor
+                    self._attach_cell_data(cell_actor, source, idx + extra, str(value))
+                    continue        # else the cell shows the path
+
             fmt = self.cell_formats.get(idx + extra)
             if fmt:
                 from .cell_selection import number_format
@@ -1182,6 +1255,48 @@ class UnrealTableRenderer:
             if self.aggressive_debug:
                 ue.log_warning(f"Failed to set text: {e}")
         return actor
+
+    def _spawn_image(self, image, location: FVector):
+        """Actor of a cell holding a CellImage: the picture as a flat quad in
+        the plane of the text (facing -X, both sides drawn), its pivot at the
+        cell's top-left corner like a text cell's, inset by the paddings.
+        None if the picture can't be shown."""
+        try:
+            from unreal_engine import FVector2D
+            from unreal_engine.classes import (
+                Actor, MaterialInterface, ProceduralMeshComponent)
+            from unreal_engine_tools import pil_image_to_texture
+            picture = image.pil()
+            k = (image.size / max(picture.width, picture.height) if image.size
+                 else self.IMAGE_SCALE)
+            w, h = picture.width * k, picture.height * k
+            y0, z0 = self.padding_y_neg, -self.padding_z_pos
+            y1, z1 = y0 + w, z0 - h
+            corners = [FVector(0, y0, z0), FVector(0, y1, z0),
+                       FVector(0, y1, z1), FVector(0, y0, z1)]
+            uvs = [FVector2D(0, 0), FVector2D(1, 0), FVector2D(1, 1), FVector2D(0, 1)]
+            # Unreal's front faces wind against cross(v1 - v0, v2 - v0):
+            # 0 2 1 / 0 3 2 face -X (the viewer), 4 5 6 / 4 6 7 face +X
+            triangles = [0, 2, 1, 0, 3, 2, 4, 5, 6, 4, 6, 7]
+            normals = [FVector(-1, 0, 0)] * 4 + [FVector(1, 0, 0)] * 4
+
+            actor = self.world.actor_spawn(Actor)
+            comp = actor.add_actor_root_component(ProceduralMeshComponent, 'Picture')
+            comp.Mobility = EComponentMobility.Movable
+            comp.CreateMeshSection_LinearColor(
+                0, corners + corners, triangles, normals, uvs + uvs,
+                [], [], [], [], [], True)
+            mid = comp.create_material_instance_dynamic(
+                ue.load_object(MaterialInterface, self.IMAGE_MATERIAL))
+            mid.set_material_texture_parameter('Texture', pil_image_to_texture(picture))
+            comp.set_material(0, mid)
+            # After add_actor_root_component, which resets the transform
+            actor.set_actor_location(location)
+            actor.cell_picture = image          # see is_picture
+            return actor
+        except Exception as e:
+            ue.log_warning(f"Picture {image} not shown: {e!r}")
+            return None
 
     def _attach_cell_data(self, actor, source: Table, index, text: str):
         try:

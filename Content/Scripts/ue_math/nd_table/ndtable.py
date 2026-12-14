@@ -930,7 +930,17 @@ class Table:
         
         if table.aggressive_debug:
             print(f"[DEFAULT TABLE] Set default table")
-            
+
+    @staticmethod
+    def active(back: int = 0) -> Optional['Table']:
+        """A spawned table you clicked a cell of: Table.active() the one
+        clicked last (even after clicking away), Table.active(-1) the one
+        clicked before that, ... None when there is no such table.
+        The same history as sheet_selection.active(back), as Tables."""
+        from .sheet_selection import active
+        sheet = active(back)
+        return None if sheet is None else sheet.renderer._last_table
+
     def __getitem__(self, key):
         """Enhanced getitem with lists, names, cross-table support"""
         # Handle named cells
@@ -1660,6 +1670,35 @@ class Table:
             position = len(axis.indices)
         new_idx = axis.indices[-1] + 1 if position >= len(axis.indices) else axis.indices[0] - 1
         axis.indices.insert(position, new_idx)
+        self._setup_spreadsheet_labels()
+
+    def add_dimension(self):
+        """Give the table one more axis, one long (a 1D table gets a column
+        axis, a 2D one a layer axis): every cell keeps its place, at index
+        0 of the new axis, and A1 references still name the same cells.
+        Not for the numpy backend."""
+        if self.cells is None:
+            raise ValueError("Cannot add a dimension to a numpy-backed table")
+        n = self.ndim
+        axis = Axis(start=0, end=0, name=self._axis_name(n),
+                    spreadsheet_axis=n == 1, layer_axis=n == 2)
+        self.axes.append(axis)
+        new = axis.indices[0]
+        self.cells = {tuple(i) + (new,): c for i, c in self.cells.items()}
+        self.named_cells = {k: tuple(i) + (new,) for k, i in self.named_cells.items()}
+
+        def moved(cell_id):
+            try:
+                return self._cell_id(tuple(self._parse_cell_id(cell_id)) + (new,))
+            except Exception:
+                return cell_id
+        g = self.dep_graph
+        for name in ('dependencies', 'dependents'):
+            old = getattr(g, name)
+            fresh = defaultdict(set)
+            for k, v in old.items():
+                fresh[moved(k)] = {moved(d) for d in v}
+            setattr(g, name, fresh)
         self._setup_spreadsheet_labels()
 
     def merge_cells(self, range_ref: Union[str, Tuple, List]):

@@ -120,6 +120,12 @@ def make_job(scene: str = None, path: str = None, code: str = None,
     return dict(dir=directory, path=path, scene=scene, fps=fps)
 
 
+def is_example(job: dict) -> bool:
+    """Is *job* one of examples.py's scenes?"""
+    return os.path.normcase(os.path.abspath(job['path'])) == \
+        os.path.normcase(os.path.abspath(EXAMPLES_PATH))
+
+
 class Recording:
     """What is known so far about a job's output."""
 
@@ -283,7 +289,13 @@ class Worker:
             if queued['dir'] == job['dir']:
                 users.add(user)
                 return
-        self.queue.append([job, {user}])
+        # A scene someone asked for (cell code, their own file) goes ahead of
+        # the examples a map queues at startup; otherwise oldest first
+        at = len(self.queue)
+        if not is_example(job):
+            at = next((i for i, (queued, _) in enumerate(self.queue)
+                       if is_example(queued)), at)
+        self.queue.insert(at, [job, {user}])
         error = self._dispatch()
         if error is not None:
             raise RuntimeError(error)

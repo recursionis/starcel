@@ -526,6 +526,23 @@ class MoreGanjaExamples(unittest.TestCase):
                              else 'reflection in a ' + name)
             self.assertGreater(sum(len(p.pts) for p in pr if p.kind == 'cloud'), 60, name)
 
+    def test_motor_particles(self):
+        # ganja's {motor, xRange, ...} subject, as pasted from a ganja example
+        test = dict(motor=1, xRange=1, yRange=1, zRange=1)
+        prims, warnings = ga_graph.build_scene(
+            Algebra(4, 1), lambda: [test], conformal=True, animate=True, gl=True)
+        self.assertEqual(warnings, [])
+        self.assertEqual([p.kind for p in prims], ['cloud'])
+        self.assertEqual(prims[0].pts.shape, (625, 3))
+        self.assertTrue((np.abs(prims[0].pts) <= 1).all())
+        alg, versors = ga_graph._reflection_versors()
+        prims, _ = ga_graph.build_scene(alg, dict(motor=versors['plane'], count=40),
+                                        clock=lambda: 0.0)
+        pts, img = ga_graph.versor_cloud(versors['plane'], 40, (1.0, 1.0, 1.0))
+        np.testing.assert_allclose(prims[0].pts, ga_graph.particle_frame(pts, img, 0.0)[0])
+        _, warnings = ga_graph.build_scene(Algebra(3, 0, 1), dict(motor=1))
+        self.assertTrue(warnings)
+
     def test_reflections_2d_and_1d(self):
         alg, versors = ga_graph._reflection_versors_2d()
         pts, img = ga_graph.versor_cloud(versors['identity'], 50, (2.0, 2.0))

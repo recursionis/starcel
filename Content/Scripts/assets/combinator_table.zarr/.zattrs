@@ -4,7 +4,7 @@
         "axes": [
             {
                 "custom_labels": null,
-                "end": 38,
+                "end": 40,
                 "include_negative_zero": false,
                 "include_positive_zero": false,
                 "include_zero": true,
@@ -47,7 +47,9 @@
                     35,
                     36,
                     37,
-                    38
+                    38,
+                    39,
+                    40
                 ],
                 "layer_axis": false,
                 "name": "rows",
@@ -57,7 +59,7 @@
             },
             {
                 "custom_labels": null,
-                "end": 25,
+                "end": 28,
                 "include_negative_zero": false,
                 "include_positive_zero": false,
                 "include_zero": true,
@@ -87,7 +89,10 @@
                     22,
                     23,
                     24,
-                    25
+                    25,
+                    26,
+                    27,
+                    28
                 ],
                 "layer_axis": false,
                 "name": "cols",

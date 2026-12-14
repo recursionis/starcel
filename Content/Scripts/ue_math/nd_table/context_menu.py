@@ -6,7 +6,8 @@ the menu at the mouse:
 
     Cut, Copy, Paste                     Ctrl+X / C / V
     Paste special >  Values only, Format only
-    Insert N rows above / N columns left / N layers in front (3D)
+    Insert N rows above / below, N columns left / right,
+           N layers in front / behind (3D)
     Insert cells >   shift right, shift down
     Delete rows / columns / layers
     Delete cells >   shift left, shift up
@@ -66,11 +67,18 @@ def items(sel_range, ndim, can_paste=True, has_clip_format=False):
         ]),
         None,
         ('insert_0', f"Insert {_plural(n[0], 'row')} above", '', lines),
+        ('insert_after_0', f"Insert {_plural(n[0], 'row')} below", '', lines),
     ]
     if ndim >= 2:
         out.append(('insert_1', f"Insert {_plural(n[1], 'column')} left", '', lines))
+        out.append(('insert_after_1', f"Insert {_plural(n[1], 'column')} right", '',
+                    lines))
     if ndim >= 3:
         out.append(('insert_2', f"Insert {_plural(n[2], 'layer')} in front", '', lines))
+        out.append(('insert_after_2', f"Insert {_plural(n[2], 'layer')} behind", '',
+                    lines))
+    else:                       # makes the table 3D (Sheet.add_axes)
+        out.append(('insert_after_2', "Insert 1 layer behind", '', lines))
     if ndim >= 2:
         out.append(('Insert cells', [
             ('insert_cells_1', 'Insert cells and shift right', '', lines),
@@ -105,6 +113,8 @@ def run(sheet, key):
         sheet.insert_cells(int(key[-1]))
     elif key.startswith('delete_cells_'):
         sheet.delete_cells(int(key[-1]))
+    elif key.startswith('insert_after_'):
+        sheet.insert_lines(int(key[-1]), after=True)
     elif key.startswith('insert_'):
         sheet.insert_lines(int(key[-1]))
     elif key.startswith('delete_'):

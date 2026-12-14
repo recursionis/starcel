@@ -175,6 +175,8 @@ def _pack(value):
         value = value.item()
     if value is None or type(value) in (bool, int, float, str):
         return value
+    if isinstance(value, str):      # e.g. a CellImage: saved as its path
+        return str(value)
     if type(value) is complex:
         return {"complex": [value.real, value.imag]}
     if type(value) is list:

@@ -2381,22 +2381,73 @@ def spawn_web_browser(url=None, location=None, rotation=None, scale=None,
         except Exception as e:
             ue.log_warning(f'spawn_web_browser: SetDrawSize failed: {e}')
 
-    try:
-        browser = web_input.browser_widget(actor)
-        if browser is not None:
+    def _set_initial(browser):
+        try:
             browser.set_property('InitialURL', url)
-    except Exception:
-        pass
+            return True
+        except Exception as e:
+            ue.log_warning(f'spawn_web_browser: InitialURL not set: {e}')
+            return False
 
+    browser = web_input.browser_widget(actor)
+    state = {'initial': browser is not None and _set_initial(browser),
+             'stale': None, 'tries': 0, 'sent': -999,
+             'found': 0, 'loads': 0, 'last': None, 'why': ''}
+
+    def _why_missing():
+        try:
+            comp = actor.get_actor_component(web_input.WIDGET_COMPONENT)
+            if comp is None:
+                return f'no component {web_input.WIDGET_COMPONENT!r}'
+            uw = comp.GetUserWidgetObject()
+            if uw is None:
+                return 'component has no user widget yet'
+            return (f'{uw.get_name()} has no widget '
+                    f'{web_input.BROWSER_WIDGET!r}')
+        except Exception as e:
+            return f'lookup error: {e}'
+    target = url.rstrip('/').lower()
+
+    # A LoadURL sent before the CEF browser window exists is dropped, and
+    # the widget then shows its own InitialURL (the designer default).
+    # So keep sending it each tick until the page has left the default.
     def _load(_dt):
+        state['tries'] += 1
+        if state['tries'] > max(1, int(10.0 / max(load_delay, 0.05))):
+            ue.log_warning(
+                f'spawn_web_browser: gave up loading {url}: '
+                f'widget found on {state["found"]}/{state["tries"] - 1} ticks'
+                f'{" (" + state["why"] + ")" if state["why"] else ""}, '
+                f'LoadURL sent {state["loads"]}x, InitialURL set='
+                f'{state["initial"]}, last GetUrl={state["last"]!r}')
+            return False
         try:
             browser = web_input.browser_widget(actor)
-            if (browser is not None and
-                    str(browser.GetUrl() or '').rstrip('/') != url.rstrip('/')):
-                browser.LoadURL(url)
+            if browser is None:
+                state['why'] = _why_missing()
+                return True
+            state['found'] += 1
+            if not state['initial']:
+                state['initial'] = _set_initial(browser)
+            current = str(browser.GetUrl() or '').rstrip('/').lower()
+            state['last'] = current
+            if current == target:
+                ue.log(f'spawn_web_browser: loaded {url}')
+                return False
+            if current:
+                if state['stale'] is None:
+                    state['stale'] = current      # the default page
+                elif current != state['stale']:
+                    return False                  # navigated (redirect ok)
+                # page is live: give a sent LoadURL ~1.5 s to commit
+                if state['tries'] - state['sent'] < max(1, int(1.5 / max(load_delay, 0.05))):
+                    return True
+            state['sent'] = state['tries']
+            state['loads'] += 1
+            browser.LoadURL(url)
         except Exception as e:
             ue.log_warning(f'spawn_web_browser: LoadURL failed: {e}')
-        return False
+        return True
 
     _focus_tickers.append(ue.add_ticker(_load, load_delay))
     del _focus_tickers[:-8]

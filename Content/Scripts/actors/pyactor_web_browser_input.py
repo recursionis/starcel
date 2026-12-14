@@ -100,9 +100,48 @@ def browser_widget(actor):
         user_widget = comp.GetUserWidgetObject() if comp is not None else None
         if user_widget is None:
             return None
-        return user_widget.GetWidgetFromName(BROWSER_WIDGET)
     except Exception:
         return None
+    # GetWidgetFromName returns None through UnrealEnginePython, so read
+    # the widget's variable (Is Variable is on), then scan the widget tree.
+    for get in (lambda: user_widget.get_property(BROWSER_WIDGET),
+                lambda: user_widget.GetWidgetFromName(BROWSER_WIDGET),
+                lambda: _find_web_browser(user_widget)):
+        try:
+            widget = get()
+            if widget is not None:
+                return widget
+        except Exception:
+            pass
+    return None
+
+
+def _find_web_browser(user_widget):
+    """First WebBrowser widget in *user_widget*'s widget tree."""
+    tree = user_widget.get_property('WidgetTree')
+    if tree is None:
+        return None
+    root = tree.get_property('RootWidget')
+    stack = [root] if root is not None else []
+    while stack:
+        w = stack.pop()
+        try:
+            if w.get_class().get_name() == 'WebBrowser':
+                return w
+        except Exception:
+            continue
+        try:
+            slots = w.get_property('Slots') or []   # panel widgets only
+        except Exception:
+            slots = []
+        for s in slots:
+            try:
+                child = s.get_property('Content')
+            except Exception:
+                child = None
+            if child is not None:
+                stack.append(child)
+    return None
 
 
 def run_js(actor, script):

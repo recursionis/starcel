@@ -77,20 +77,33 @@ class Constants:
 
 
 COMBINATOR_TABLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "combinator_table.zarr")
+# Lambda diagrams and S-expression trees of the combinator table
+COMBINATOR_DIAGRAMS = r"C:\Users\Nick\Documents\_old\diagrams"
 
 
-def combinator_table():
+def combinator_table(images=True):
     """The combinator table (assets/combinator_table.zarr) as an nd_table Table.
 
-    Cells are where they are in the spreadsheet it came from, all text: row 1
-    is the header, rows 2-27 the combinators (I, K, κ, W, C, B, ... Ê, Y, U,
-    Z) and A29-A39 the notes, so table['C5'] is 'W'.
+    Cells are where they are in the spreadsheet it came from: row 1 is the
+    header, rows 2-27 the combinators (I, K, κ, W, C, B, ... Ê, Y, U, Z) and
+    A29-A41 the notes, so table['D5'] is 'W'. Columns C (Lambda Diagrams) and
+    N (S-Expressions) name .png files in COMBINATOR_DIAGRAMS; with *images*
+    those cells hold the pictures (CellImage), which a spawned table shows.
+    A missing file leaves its name.
     Saving it saves to Saved/Tables/combinator_table.zarr; the file here is
     left as it is.
     """
     from ue_math.nd_table.ndtable import Table
+    from ue_math.nd_table.cell_image import CellImage
     table = Table.load(COMBINATOR_TABLE)
     table.file = "combinator_table"
+    if images:
+        for cell in table.cells.values():
+            name = cell.raw_value
+            if isinstance(name, str) and name.lower().endswith(".png"):
+                path = os.path.join(COMBINATOR_DIAGRAMS, name)
+                if os.path.isfile(path):
+                    cell.raw_value = CellImage(path)
     return table
 
 

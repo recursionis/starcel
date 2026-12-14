@@ -16,7 +16,7 @@ EXAMPLES = (
     'LorenzAttractor', 'SurfaceMorph', 'HopfFibration', 'BooleanAndText',
     'SecretKinks', 'SineBifurcation', 'BifurcationToMandelbrot',
     'MandelbrotOrbitCloud', 'SpinningPinch', 'MandelbrotJuliaSolid',
-    'AnalyticContinuation', 'PrimeCounting',
+    'AnalyticContinuation', 'PrimeCounting', 'IdentitySameLocation',
 )
 
 
@@ -1943,3 +1943,408 @@ class PrimeCounting(Scene):
         psi_curve.clear_updaters()
         self.play(FadeOut(psi_curve), run_time=1.0)
         self.wait(2.0)
+
+
+def tree_layout(expr, gap=0.45, level=0.45):
+    """An application tree, leaves in a row at the bottom: ([(point, leaf or
+    None)], [(parent, child)]) centred on the origin. A leaf is 'S', 'K' or
+    'I'; (f, x) applies f to x."""
+    nodes, edges, column = [], [], [0]
+
+    def walk(e, depth):
+        i = len(nodes)
+        nodes.append(None)
+        if isinstance(e, tuple):
+            kids = [walk(k, depth + 1) for k in e]
+            x = sum(nodes[k][0][0] for k in kids) / len(kids)
+            nodes[i] = (np.array([x, -depth * level, 0.0]), None)
+            edges.extend((i, k) for k in kids)
+        else:
+            nodes[i] = (np.array([column[0] * gap, -depth * level, 0.0]), e)
+            column[0] += 1
+        return i
+    walk(expr, 0)
+    pts = np.array([p for p, _ in nodes])
+    mid = (pts.min(axis=0) + pts.max(axis=0)) / 2
+    return [(p - mid, leaf) for p, leaf in nodes], edges
+
+
+def radial_layout(expr, step=0.4, solid=False):
+    """The same nodes and edges as tree_layout, in the same order, root at the
+    origin and a node at distance step * its depth from it. Every node's
+    children share its angle equally, the root's the whole circle: the root's
+    two children point left and right, theirs 45 degrees either side, and so
+    on, whatever the tree's shape. solid: every other level spreads out of
+    the plane instead, so the levels lie on spheres rather than circles."""
+    nodes, edges = tree_layout(expr)
+    kids = {}
+    for a, b in edges:
+        kids.setdefault(a, []).append(b)
+    pos = {0: np.zeros(3)}
+
+    def walk(i, depth, d, a, b, half):
+        """d: the node's direction; a, b: across it, a in the plane at first."""
+        children = sorted(kids.get(i, ()))
+        if not children:
+            return
+        out = solid and depth % 2 == 1
+        e = b if out else a
+        for j, k in enumerate(children):
+            phi = -half + (2 * j + 1) * half / len(children)
+            d2 = math.cos(phi) * d + math.sin(phi) * e
+            e2 = -math.sin(phi) * d + math.cos(phi) * e
+            pos[k] = step * (depth + 1) * d2
+            walk(k, depth + 1, d2, a if out else e2, e2 if out else b, half / len(children))
+    walk(0, 0, UP.astype(float), RIGHT.astype(float), OUT.astype(float), PI)
+    return [(pos[i], leaf) for i, (_, leaf) in enumerate(nodes)], edges
+
+
+def leaf_count(expr):
+    return sum(leaf_count(k) for k in expr) if isinstance(expr, tuple) else 1
+
+
+def fibonacci_sphere(count, radius):
+    """*count* points spread evenly over a sphere, the first at its top (+z)."""
+    k = np.arange(count) + 0.5
+    z = 1 - 2 * k / count
+    r = np.sqrt(np.maximum(0, 1 - z * z))
+    a = k * PI * (3 - np.sqrt(5))
+    return radius * np.column_stack([r * np.cos(a), r * np.sin(a), z])
+
+
+class IdentitySameLocation(ThreeDScene):
+    """
+    Where do the input and the output of the identity function live?
+
+    1. Trees of S, K, I from a table, root at the top, laid out on an R^2
+       grid; the grid goes and each tree opens out round its root, in R^2.
+    2. Root in the middle in R^3; then all the trees in one space, an
+       expression on the sphere whose radius is its size (number of leaves),
+       with every other expression of that size: 3, 9, 54, 405 of them.
+    3. One expression x up close; I x drawn the usual way, an arrow to a copy.
+    4. y = x: input on one axis, output on another. The plane folds along the
+       diagonal and the two axes become one.
+    5. Two identical trees slide together and are one.
+    6. x = x with the gap measured; the trees close it and crush the equals
+       sign into a point: d = 0.
+    7. The arrow from x to its copy shrinks to a loop and is gone; back out,
+       the whole space stays where it is.
+    """
+
+    S, K, I = '#4f86c6', '#e3b341', '#5fa3a0'
+    EDGE = '#9aa0ab'
+    TABLE = ['S', 'K', 'I', ('K', 'I'), ('S', 'K'), ('I', 'S'),
+             (('S', 'K'), 'K'), ('K', ('S', 'I')), (('K', 'I'), 'S'),
+             ((('S', 'K'), 'I'), 'K'), (('S', ('K', 'K')), 'I'), ('I', ('K', ('S', 'I')))]
+    X = ('K', ('S', 'I'))           # the expression the identity is given
+    SHELL = 0.75                    # radius per leaf
+    # expressions with n leaves: 3^n Catalan(n - 1), all of them
+    COUNTS = (3, 9, 54, 405)
+    SHELL_RGB = ('#e3b341', '#d9c45a', '#8fc07a', '#4f86c6')
+    OPACITY = (1.0, 1.0, 0.85, 0.6)
+
+    def tree(self, expr, scale=1.0, layout='flat'):
+        """layout: 'top' root at the top; 'flat' root in the middle, in the
+        plane; 'solid' root in the middle, in space (see radial_layout)."""
+        nodes, edges = (tree_layout(expr) if layout == 'top' else
+                        radial_layout(expr, solid=layout == 'solid'))
+        lines = VGroup(*[Line(nodes[a][0], nodes[b][0], stroke_color=self.EDGE,
+                              stroke_width=3) for a, b in edges])
+        colour = dict(S=self.S, K=self.K, I=self.I)
+        dots = VGroup(*[Dot(p, radius=0.1 if leaf else 0.055,
+                            color=colour[leaf] if leaf else self.EDGE)
+                        for p, leaf in nodes])
+        return VGroup(lines, dots).scale(scale)
+
+    def shells(self):
+        from ue_math.manim_render.frozen import FrozenMesh, tetrahedra
+        out = []
+        for n, (count, hex_) in enumerate(zip(self.COUNTS, self.SHELL_RGB), 1):
+            pts = fibonacci_sphere(count, self.SHELL * n)
+            # the few small expressions big enough to see, the many big ones fine
+            v, t = tetrahedra(pts, max(0.035 + 0.012 * n, 0.16 / n))
+            out.append(FrozenMesh(v, t, hex_to_rgb(hex_), opacity=self.OPACITY[n - 1],
+                                  glow=0.6))
+        return out
+
+    def construct(self):
+        frame = self.camera.frame
+        # x on its shell, at the top, and the plane things are drawn in later
+        self.here = np.array([0.0, 0.0, self.SHELL * leaf_count(self.X)])
+        self.P = self.here + 0.3 * OUT
+        self.beat_table()
+        shells = self.beat_shells(frame)
+        self.beat_identity(frame, shells)
+        self.beat_fold()
+        self.beat_merge()
+        self.beat_equals()
+        self.beat_collapse(frame, shells)
+
+    # 1. table -> R^2 -> no coordinates
+    def beat_table(self):
+        w, h = 2.6, 2.0
+        grid = VGroup(*[Line([-2 * w + w * c, -1.5 * h, 0], [-2 * w + w * c, 1.5 * h, 0])
+                        for c in range(5)],
+                      *[Line([-2 * w, -1.5 * h + h * r, 0], [2 * w, -1.5 * h + h * r, 0])
+                        for r in range(4)])
+        grid.set_stroke(GREY_B, 2, opacity=0.6)
+        cells = [np.array([-1.5 * w + w * (i % 4), h - h * (i // 4), 0]) for i in range(12)]
+        trees = VGroup(*[self.tree(e, layout='top').move_to(c) for e, c in zip(self.TABLE, cells)])
+        self.add(grid)
+        self.play(LaggedStart(*[FadeIn(t, scale=0.6) for t in trees], lag_ratio=0.12),
+                  run_time=2.5)
+        self.wait(1.0)
+        # the trees lift off the table
+        self.play(trees.animate.shift(0.8 * OUT).scale(1.05), FadeOut(grid), run_time=1.5)
+
+        axes = Axes((0, 4.6, 1), (0, 3.6, 1), width=10.5, height=6.4)
+        axes.set_stroke(GREY_A, 2, opacity=0.7)
+        axes.add_coordinate_labels(font_size=26)
+        r2 = Tex(r'\mathbb{R}^2', font_size=48).next_to(axes.c2p(4.6, 3.6), DL, buff=0.1)
+        self.play(FadeIn(axes), FadeIn(r2), *[
+            t.animate.scale(0.62).move_to(axes.c2p(1 + i % 4, 3 - i // 4))
+            for i, t in enumerate(trees)], run_time=2.0)
+        self.wait(1.5)
+        # the coordinates go; the trees stay
+        self.play(FadeOut(axes), FadeOut(r2), run_time=1.5)
+        self.wait(0.6)
+        # root in the middle: each tree opens out round its root, in R^2
+        self.spots = [axes.c2p(1 + i % 4, 3 - i // 4) for i in range(12)]
+        self.play(*[Transform(t, self.tree(e).scale(0.8).shift(p))
+                    for t, e, p in zip(trees, self.TABLE, self.spots)], run_time=2.5)
+        self.wait(1.5)
+        self.trees = trees
+
+    # 2. the trees in R^3, then all of them in one space: radius = size
+    def beat_shells(self, frame):
+        # root in the middle in R^3: every other level turns out of the plane
+        orbit = lambda m, dt: m.increment_theta(0.1 * dt)
+        self.play(frame.animate.set_euler_angles(theta=-25 * DEGREES, phi=62 * DEGREES)
+                  .set_height(9.5),
+                  *[Transform(t, self.tree(e, layout='solid').scale(0.8).shift(p))
+                    for t, e, p in zip(self.trees, self.TABLE, self.spots)], run_time=3.0)
+        frame.add_updater(orbit)
+        self.wait(2.0)
+
+        # all of them in one space: an expression of n leaves at radius n
+        shells = self.shells()
+        sizes = [leaf_count(e) for e in self.TABLE]
+        targets = []
+        for i, n in enumerate(sizes):
+            pts = fibonacci_sphere(self.COUNTS[n - 1], self.SHELL * n)
+            targets.append(pts[max(1, (i * 7 + 3) % len(pts))])
+        targets[self.TABLE.index(self.X)] = self.here     # x at the top of its shell
+        self.play(frame.animate.set_height(11),
+                  *[t.animate.scale(0.55).move_to(p) for t, p in zip(self.trees, targets)],
+                  run_time=3.0)
+        # with every other expression of each size
+        for s in shells:
+            s.scale(0.02, about_point=ORIGIN)
+        self.play(LaggedStart(*[s.animate.scale(50, about_point=ORIGIN) for s in shells],
+                              lag_ratio=0.45), run_time=4.0)
+        self.wait(3.0)
+        frame.clear_updaters()
+        return shells
+
+    # 3. one expression x; the identity drawn as an arrow to a copy
+    def beat_identity(self, frame, shells):
+        here, P = self.here, self.P
+        mine = self.TABLE.index(self.X)
+        glow = GlowDot(here, radius=0.5, color=WHITE)
+        self.play(frame.animate.set_euler_angles(theta=0, phi=0).move_to(P).set_height(8),
+                  *[s.animate.set_opacity(0.0) for s in shells[3:]],
+                  *[s.animate.set_opacity(0.18) for s in shells[:3]],
+                  *[FadeOut(t) for i, t in enumerate(self.trees) if i != mine],
+                  FadeIn(glow), run_time=3.0)
+        x = self.tree(self.X).move_to(P)
+        self.play(ReplacementTransform(self.trees[mine], x), glow.animate.set_opacity(0.35),
+                  run_time=1.2)
+        name = Tex('x', font_size=40).next_to(x, DOWN, buff=0.3)
+        self.play(FadeIn(name), run_time=0.5)
+
+        x2 = x.copy()
+        self.play(x2.animate.shift(4.2 * RIGHT), run_time=1.2)
+        arrow = Arrow(x.get_right(), x2.get_left(), buff=0.25, color=WHITE)
+        label = Tex('I', font_size=44).next_to(arrow, UP, buff=0.15)
+        words = VGroup(Text('input', font_size=26).next_to(x, DOWN, buff=0.85),
+                       Text('output', font_size=26).next_to(x2, DOWN, buff=0.85))
+        self.play(GrowArrow(arrow), FadeIn(label), FadeIn(words), run_time=1.0)
+        self.wait(1.0)
+
+        self.play(FadeOut(x), FadeOut(x2), FadeOut(arrow), FadeOut(label),
+                  FadeOut(words), FadeOut(name), run_time=1.2)
+        self.glow = glow
+
+    # 4. y = x, and the plane folded along its diagonal
+    def beat_fold(self):
+        from ue_math.manim_render.frozen import FrozenMesh
+        P = self.P
+
+        def at(x, y, dz=0.0):
+            return P + np.array([x, y, dz])
+        L = 3.3
+        x_axis = Line(at(-L, 0), at(L, 0), stroke_color=GREY_A, stroke_width=3)
+        y_axis = Line(at(0, -L), at(0, L), stroke_color=GREY_A, stroke_width=3)
+        diagonal = Line(at(-3, -3), at(3, 3), stroke_color=WHITE, stroke_width=4)
+        values = (-2.4, -1.2, 1.2, 2.4)
+        ins = VGroup(*[Dot(at(a, 0, 0.02), radius=0.11, color=self.S) for a in values])
+        outs = VGroup(*[Dot(at(0, a, 0.02), radius=0.11, color=self.K) for a in values])
+        thin = dict(stroke_color=GREY_B, stroke_width=2, stroke_opacity=0.6)
+        ups = VGroup(*[Line(at(a, 0), at(a, a), **thin) for a in values])
+        acrosses = VGroup(*[Line(at(a, a), at(0, a), **thin) for a in values])
+        tri = np.array([at(-L, -L, -0.03), at(L, L, -0.03), at(-L, L, -0.03)])
+        paper = Group(
+            FrozenMesh(tri, [[0, 1, 2]], hex_to_rgb('#c8ccd6'), opacity=0.14),
+            FrozenMesh(tri + 0.01 * IN, [[0, 2, 1]], hex_to_rgb('#c8ccd6'), opacity=0.14))
+        x_word = Text('input', font_size=26).set_color(self.S).next_to(at(L, 0), DOWN, buff=0.2)
+        y_word = Text('output', font_size=26).set_color(self.K).next_to(at(0, L), LEFT, buff=0.2)
+        eq = Tex('y = x', font_size=40).next_to(at(3, 3), RIGHT, buff=0.2)
+
+        self.play(FadeIn(paper), ShowCreation(x_axis), ShowCreation(y_axis), run_time=1.2)
+        self.play(ShowCreation(diagonal), FadeIn(eq), run_time=1.0)
+        self.play(LaggedStart(*[AnimationGroup(FadeIn(i), ShowCreation(u), ShowCreation(c),
+                                               FadeIn(o))
+                                for i, u, c, o in zip(ins, ups, acrosses, outs)],
+                              lag_ratio=0.25),
+                  FadeIn(x_word), FadeIn(y_word), run_time=2.0)
+        self.wait(1.5)
+        # fold: half a turn about the diagonal takes the y axis onto the x axis
+        self.play(FadeOut(x_word), FadeOut(y_word), run_time=0.5)
+        flap = Group(paper, y_axis, outs, acrosses)
+        self.play(Rotate(flap, PI, axis=normalize(np.array([1.0, 1.0, 0.0])), about_point=P),
+                  run_time=3.0)
+        self.remove(y_axis, acrosses)
+        # every output sits on its input: the graph lies down on the one axis
+        self.play(diagonal.animate.put_start_and_end_on(at(-3, 0), at(3, 0)),
+                  FadeOut(eq), FadeOut(paper),
+                  *[u.animate.put_start_and_end_on(at(a, 0), at(a, 0.02))
+                    for u, a in zip(ups, values)], run_time=1.5)
+        self.remove(ups)
+        one = Text('one space', font_size=30).next_to(at(L, 0), DOWN, buff=0.25)
+        self.play(*[o.animate.set_color(WHITE).scale(1.3) for o in outs], FadeIn(one),
+                  run_time=0.8)
+        self.wait(1.5)
+        self.play(FadeOut(Group(x_axis, diagonal, ins, outs, one)), run_time=1.0)
+
+    # 5. two identical trees are one
+    def beat_merge(self):
+        P = self.P
+        a = self.tree(self.X).move_to(P + 2.4 * LEFT)
+        b = self.tree(self.X).move_to(P + 2.4 * RIGHT)
+        self.play(FadeIn(a), FadeIn(b), run_time=0.8)
+        self.wait(0.6)
+        self.play(a.animate.move_to(P), b.animate.move_to(P), run_time=2.0)
+        # where they overlap they fight, as two surfaces in one place do
+        clock = ValueTracker(0.0)
+        b.add_updater(lambda m: m.set_opacity(float(int(clock.get_value() * 14) % 2)))
+        self.play(clock.animate.set_value(1.3), run_time=1.3, rate_func=linear)
+        b.clear_updaters()
+        self.remove(b)
+        self.play(a.animate.scale(1.15), self.glow.animate.set_opacity(0.9),
+                  rate_func=there_and_back, run_time=0.9)
+        self.wait(0.6)
+        self.play(FadeOut(a), run_time=0.6)
+
+    # 6. x = x: the gap measured, closed, the equals sign crushed into a point
+    def beat_equals(self):
+        P = self.P
+        gap = ValueTracker(2.3)                     # half the distance
+        left = self.tree(self.X)
+        right = self.tree(self.X)
+        left.add_updater(lambda m: m.move_to(P + gap.get_value() * LEFT))
+        right.add_updater(lambda m: m.move_to(P + gap.get_value() * RIGHT))
+        squeeze = ValueTracker(1.0)                 # 1: an equals sign, 0: a point
+
+        def bar(sign):
+            def update(m):
+                s = squeeze.get_value()
+                half = max(0.36 * s, 0.01)
+                y = sign * 0.16 * min(1.0, 2 * s)
+                m.put_start_and_end_on(P + np.array([-half, y, 0.06]),
+                                       P + np.array([half, y, 0.06]))
+            m = Line(P + LEFT, P + RIGHT, stroke_color=WHITE, stroke_width=8)
+            update(m)
+            m.add_updater(update)
+            return m
+        bars = VGroup(bar(1), bar(-1))
+
+        low = P + 1.6 * DOWN
+        tick = 0.15
+
+        def ruler(m):
+            g = max(gap.get_value(), 0.005)
+            a, b = low + g * LEFT, low + g * RIGHT
+            m.become(VGroup(Line(a, b), Line(a + tick * UP, a + tick * DOWN),
+                            Line(b + tick * UP, b + tick * DOWN)).set_stroke(GREY_A, 2))
+        dim = VGroup()
+        ruler(dim)
+        dim.add_updater(ruler)
+        d_word = Tex('d =', font_size=36)
+        d_num = DecimalNumber(4.6, num_decimal_places=2, font_size=36)
+        readout = VGroup(d_word, d_num).arrange(RIGHT, buff=0.15).move_to(low + 0.55 * DOWN)
+        d_num.add_updater(lambda m: m.set_value(2 * gap.get_value()))
+
+        self.add(left, right)
+        self.play(FadeIn(left), FadeIn(right), FadeIn(bars), FadeIn(dim), FadeIn(readout),
+                  run_time=1.0)
+        self.wait(1.2)
+        self.play(gap.animate.set_value(0.95), run_time=2.0)
+        self.play(gap.animate.set_value(0.0), squeeze.animate.set_value(0.0), run_time=2.0)
+        for m in (left, right, dim, d_num, *bars):
+            m.clear_updaters()
+        point = GlowDot(P + 0.06 * OUT, radius=0.4, color=WHITE)
+        self.remove(right, *bars)
+        self.add(point)
+        self.play(point.animate.scale(1.6), rate_func=there_and_back, run_time=0.8)
+        self.wait(1.2)
+        self.play(FadeOut(dim), FadeOut(readout), FadeOut(point), run_time=0.8)
+        self.x = left
+
+    # 7. the arrow shrinks to a loop and is gone; back out, nothing moves
+    def beat_collapse(self, frame, shells):
+        P, x = self.P, self.x
+        far = ValueTracker(3.8)
+        x2 = self.tree(self.X).move_to(P + far.get_value() * RIGHT)
+        x2.add_updater(lambda m: m.move_to(P + far.get_value() * RIGHT))
+        y = x.get_top()[1] + 0.35
+
+        def arrow_update(m):
+            u = far.get_value()
+            m.become(Arrow(np.array([P[0] + 0.3, y, P[2]]), np.array([P[0] + u - 0.3, y, P[2]]),
+                           buff=0, color=WHITE))
+        arrow = Arrow(P, P + RIGHT, buff=0, color=WHITE)
+        arrow_update(arrow)
+        label = Tex('I', font_size=44)
+        label.add_updater(lambda m: m.next_to(arrow, UP, buff=0.12))
+        self.add(x2)
+        self.play(FadeIn(x2), FadeIn(arrow), FadeIn(label), run_time=1.0)
+        arrow.add_updater(arrow_update)
+        self.wait(0.8)
+        self.play(far.animate.set_value(1.3), run_time=2.0)
+        arrow.clear_updaters()
+        loop = Arc(start_angle=-60 * DEGREES, angle=300 * DEGREES, radius=0.32,
+                   stroke_color=WHITE, stroke_width=5)
+        loop.add_tip(tip_length=0.18)
+        loop.move_to(np.array([P[0], y + 0.35, P[2]]))
+        self.play(far.animate.set_value(0.0), ReplacementTransform(arrow, loop), run_time=1.5)
+        x2.clear_updaters()
+        self.remove(x2)
+        label.clear_updaters()
+        self.play(loop.animate.scale(0.02), FadeOut(label), run_time=1.0)
+        self.remove(loop)
+        self.wait(0.8)
+
+        # back out to the whole space
+        self.play(FadeOut(x), self.glow.animate.set_opacity(0.9),
+                  frame.animate.set_euler_angles(theta=-30 * DEGREES, phi=70 * DEGREES)
+                  .move_to(ORIGIN).set_height(11),
+                  *[s.animate.set_opacity(o) for s, o in zip(shells, self.OPACITY)],
+                  run_time=3.5)
+        frame.add_updater(lambda m, dt: m.increment_theta(0.08 * dt))
+        self.wait(1.0)
+        # nothing moves: every point is where the identity sends it
+        self.play(LaggedStart(*[s.animate.set_opacity(min(1.0, o + 0.45))
+                                for s, o in zip(shells, self.OPACITY)],
+                              lag_ratio=0.18, rate_func=there_and_back), run_time=4.0)
+        self.wait(3.0)
+        frame.clear_updaters()

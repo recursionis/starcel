@@ -257,6 +257,55 @@ def _xyz(p) -> Tuple[float, float, float]:
     return (*p[:3], 0.0, 0.0)[:3]
 
 
+# AXIS SCALES (xscale / yscale / zscale, as in matplotlib)
+#
+# A 'log' axis is drawn in log10 of the data: the plot's ranges, sampling,
+# grid, clipping and zoom all work in that space, and data (functions,
+# points) is moved into it when drawn. Values <= 0 have no place on a log
+# axis: they become gaps (NaN), as matplotlib masks them.
+
+AXIS_SCALES = ('linear', 'log')
+
+
+def check_scale(scale: str) -> str:
+    if scale not in AXIS_SCALES:
+        raise ValueError(f"unknown axis scale {scale!r}. "
+                         f"Use one of: {', '.join(AXIS_SCALES)}")
+    return scale
+
+
+def _scalar_or_array(out):
+    return float(out) if np.ndim(out) == 0 else out
+
+
+def to_scale(v, scale: str):
+    """Data value(s) *v* to where they are drawn on a *scale* axis."""
+    if scale != 'log':
+        return v
+    a = np.asarray(v, dtype=float)
+    with np.errstate(divide='ignore', invalid='ignore'):
+        out = np.where(a > 0, np.log10(np.where(a > 0, a, 1.0)), np.nan)
+    return _scalar_or_array(out)
+
+
+def from_scale(v, scale: str):
+    """Where values are drawn on a *scale* axis back to data value(s)."""
+    if scale != 'log':
+        return v
+    with np.errstate(over='ignore'):
+        return _scalar_or_array(np.power(10.0, np.asarray(v, dtype=float)))
+
+
+def log_tick_text(v: float) -> str:
+    """Label of a tick at log10 position *v*: the data value 10**v."""
+    if abs(v - round(v)) < 1e-9:
+        k = int(round(v))
+        if -3 <= k <= 3:
+            return f'{10.0 ** k:g}'
+        return f'1e{k}'
+    return f'{10.0 ** v:.3g}'
+
+
 # PLOT BOUNDS
 
 # Axis orientation presets
@@ -324,6 +373,10 @@ class PlotBounds:
     home:         Tuple = field(init=False, repr=False)     # ranges and units
     offset:       Tuple[float,float,float] = field(init=False, default=(0., 0., 0.))
     zoom:         float = field(init=False, default=1.0)
+    # 'linear' or 'log' per axis (x, y, z); the ranges above are in drawn
+    # space, log10 of the data on a log axis. See MathPlotter.xscale.
+    scales:       Tuple[str,str,str] = field(init=False,
+                                             default=('linear', 'linear', 'linear'))
 
     def __post_init__(self):
         self._apply_orientation(self.orientation)
@@ -338,6 +391,21 @@ class PlotBounds:
         self.x_range, self.y_range, self.z_range = (
             self.home[:3] if ranges is None else ranges)
         self.units_per_uu = self.home[3] * self.zoom
+
+    def to_drawn(self, axis: int, v):
+        """Data value(s) along *axis* to where they are drawn."""
+        return to_scale(v, self.scales[axis])
+
+    def to_data(self, axis: int, v):
+        """Drawn position(s) along *axis* back to data value(s)."""
+        return from_scale(v, self.scales[axis])
+
+    def drawn_range(self, axis: int, rng: Vec2) -> Vec2:
+        """A data range along *axis* in drawn space."""
+        lo, hi = (self.to_drawn(axis, float(r)) for r in rng)
+        if not (math.isfinite(lo) and math.isfinite(hi)):
+            raise ValueError(f"range {tuple(rng)} must be > 0 on a log axis")
+        return (lo, hi)
 
     def shown(self, axis: int, rng: Vec2) -> Optional[Vec2]:
         """The part of a queued item's range along *axis* (0, 1, 2) to sample:
@@ -1563,6 +1631,35 @@ class GridRenderer:
         self.debug = debug
         self.adv = advanced_debug
 
+    def _ticks(self, axis: int, spacing: float) -> np.ndarray:
+        """Drawn positions of the grid lines along *axis*. A log axis has
+        them on powers of ten (every few when it spans many), or between
+        them when it spans less than one."""
+        b = self.bounds
+        lo, hi = (b.x_range, b.y_range, b.z_range)[axis]
+        if b.scales[axis] == 'log':
+            raw = (hi - lo) / 8.0
+            if raw >= 1.0:
+                spacing = float(math.ceil(raw))
+            else:
+                e = 10.0 ** math.floor(math.log10(max(raw, 1e-12)))
+                spacing = next(m * e for m in (1, 2, 5, 10) if raw <= m * e)
+        return np.arange(math.ceil(lo / spacing) * spacing,
+                         hi + spacing / 2, spacing)
+
+    def _tick_label(self, axis: int, v: float, spacing: float) -> str:
+        if self.bounds.scales[axis] == 'log':
+            return log_tick_text(v)
+        return plot_clip.tick_text(v, spacing)
+
+    def _cross(self, axis: int) -> float:
+        """Where the other axes cross *axis*: 0, or the low end of a log
+        axis (whose 0 is the data value 1)."""
+        b = self.bounds
+        if b.scales[axis] == 'log':
+            return (b.x_range, b.y_range, b.z_range)[axis][0]
+        return 0.0
+
     def render_grid_2d(self, spacing: float = 1.0,
                        color: Tuple = (0.85,0.85,0.85,1.0),
                        radius: float = 1.0):
@@ -1570,14 +1667,12 @@ class GridRenderer:
         b = self.bounds
         import numpy as np
         # Vertical lines (one per x tick, spanning y_range)
-        for x in np.arange(math.ceil(b.x_range[0]/spacing)*spacing,
-                            b.x_range[1]+spacing/2, spacing):
+        for x in self._ticks(0, spacing):
             p0 = b.to_uu(x, b.y_range[0], 0)
             p1 = b.to_uu(x, b.y_range[1], 0)
             self.factory.spawn_cylinder(p0, p1, radius, color)
         # Horizontal lines (one per y tick, spanning x_range)
-        for y in np.arange(math.ceil(b.y_range[0]/spacing)*spacing,
-                            b.y_range[1]+spacing/2, spacing):
+        for y in self._ticks(1, spacing):
             p0 = b.to_uu(b.x_range[0], y, 0)
             p1 = b.to_uu(b.x_range[1], y, 0)
             self.factory.spawn_cylinder(p0, p1, radius, color)
@@ -1589,12 +1684,9 @@ class GridRenderer:
         """Full 3D box grid: all three axis families."""
         b = self.bounds
         import numpy as np
-        xs = np.arange(math.ceil(b.x_range[0]/spacing)*spacing,
-                        b.x_range[1]+spacing/2, spacing)
-        ys = np.arange(math.ceil(b.y_range[0]/spacing)*spacing,
-                        b.y_range[1]+spacing/2, spacing)
-        zs = np.arange(math.ceil(b.z_range[0]/spacing)*spacing,
-                        b.z_range[1]+spacing/2, spacing)
+        xs = self._ticks(0, spacing)
+        ys = self._ticks(1, spacing)
+        zs = self._ticks(2, spacing)
         # X-axis lines along Y
         for z in zs:
             for x in xs:
@@ -1617,21 +1709,23 @@ class GridRenderer:
 
     def render_axes_2d(self, color: Tuple = (1.0,1.0,1.0,1.0), radius: float = 2.0):
         b = self.bounds
+        cx, cy = self._cross(0), self._cross(1)
         # X axis (horizontal)
-        self.factory.spawn_cylinder(b.to_uu(b.x_range[0],0,0),
-                                     b.to_uu(b.x_range[1],0,0), radius, color)
+        self.factory.spawn_cylinder(b.to_uu(b.x_range[0],cy,0),
+                                     b.to_uu(b.x_range[1],cy,0), radius, color)
         # Y axis (vertical, in XY plane, Z=0)
-        self.factory.spawn_cylinder(b.to_uu(0,b.y_range[0],0),
-                                     b.to_uu(0,b.y_range[1],0), radius, color)
+        self.factory.spawn_cylinder(b.to_uu(cx,b.y_range[0],0),
+                                     b.to_uu(cx,b.y_range[1],0), radius, color)
 
     def render_axes_3d(self, color: Tuple = (1.0,1.0,1.0,1.0), radius: float = 2.0):
         b = self.bounds
-        self.factory.spawn_cylinder(b.to_uu(b.x_range[0],0,0),
-                                     b.to_uu(b.x_range[1],0,0), radius, color)
-        self.factory.spawn_cylinder(b.to_uu(0,b.y_range[0],0),
-                                     b.to_uu(0,b.y_range[1],0), radius, color)
-        self.factory.spawn_cylinder(b.to_uu(0,0,b.z_range[0]),
-                                     b.to_uu(0,0,b.z_range[1]), radius, color)
+        cx, cy, cz = self._cross(0), self._cross(1), self._cross(2)
+        self.factory.spawn_cylinder(b.to_uu(b.x_range[0],cy,cz),
+                                     b.to_uu(b.x_range[1],cy,cz), radius, color)
+        self.factory.spawn_cylinder(b.to_uu(cx,b.y_range[0],cz),
+                                     b.to_uu(cx,b.y_range[1],cz), radius, color)
+        self.factory.spawn_cylinder(b.to_uu(cx,cy,b.z_range[0]),
+                                     b.to_uu(cx,cy,b.z_range[1]), radius, color)
 
     def render_tick_labels(self, spacing: float = 1.0,
                            color: Tuple = (0.8,0.8,0.8,1.0)):
@@ -1639,15 +1733,13 @@ class GridRenderer:
         b = self.bounds
         import numpy as np
         # X-axis tick labels (below the grid)
-        for x in np.arange(math.ceil(b.x_range[0]/spacing)*spacing,
-                             b.x_range[1]+spacing/2, spacing):
+        for x in self._ticks(0, spacing):
             pos = b.to_uu(x, b.y_range[0] - 0.3 / b.zoom, 0)
-            self.factory.spawn_text(pos, plot_clip.tick_text(x, spacing), size=5.0, color=color)
+            self.factory.spawn_text(pos, self._tick_label(0, x, spacing), size=5.0, color=color)
         # Y-axis tick labels (left of the grid)
-        for y in np.arange(math.ceil(b.y_range[0]/spacing)*spacing,
-                             b.y_range[1]+spacing/2, spacing):
+        for y in self._ticks(1, spacing):
             pos = b.to_uu(b.x_range[0] - 0.4 / b.zoom, y, 0)
-            self.factory.spawn_text(pos, plot_clip.tick_text(y, spacing), size=5.0, color=color)
+            self.factory.spawn_text(pos, self._tick_label(1, y, spacing), size=5.0, color=color)
 
     def render_tick_labels_3d(self, spacing: float = 1.0,
                               color: Tuple = (0.8,0.8,0.8,1.0)):
@@ -1656,24 +1748,21 @@ class GridRenderer:
         import numpy as np
 
         # X-axis labels along the front-bottom edge
-        for x in np.arange(math.ceil(b.x_range[0]/spacing)*spacing,
-                             b.x_range[1]+spacing/2, spacing):
+        for x in self._ticks(0, spacing):
             pos = b.to_uu(x, b.y_range[0] - 0.3 / b.zoom, b.z_range[0])
-            self.factory.spawn_text(pos, plot_clip.tick_text(x, spacing), size=5.0, color=color,
+            self.factory.spawn_text(pos, self._tick_label(0, x, spacing), size=5.0, color=color,
                                     rotation=FRotator(0, 0, 0))
 
         # Y-axis labels along the left-bottom edge
-        for y in np.arange(math.ceil(b.y_range[0]/spacing)*spacing,
-                             b.y_range[1]+spacing/2, spacing):
+        for y in self._ticks(1, spacing):
             pos = b.to_uu(b.x_range[0] - 0.3 / b.zoom, y, b.z_range[0])
-            self.factory.spawn_text(pos, plot_clip.tick_text(y, spacing), size=5.0, color=color,
+            self.factory.spawn_text(pos, self._tick_label(1, y, spacing), size=5.0, color=color,
                                     rotation=FRotator(0, 0, 90))
 
         # Z-axis labels along the left-front edge
-        for z in np.arange(math.ceil(b.z_range[0]/spacing)*spacing,
-                             b.z_range[1]+spacing/2, spacing):
+        for z in self._ticks(2, spacing):
             pos = b.to_uu(b.x_range[0] - 0.3 / b.zoom, b.y_range[0] - 0.3 / b.zoom, z)
-            self.factory.spawn_text(pos, plot_clip.tick_text(z, spacing), size=5.0, color=color,
+            self.factory.spawn_text(pos, self._tick_label(2, z, spacing), size=5.0, color=color,
                                     rotation=FRotator(0, 0, 0))
 
     def render_axis_labels(self, xlabel='', ylabel='', zlabel=''):
@@ -1773,6 +1862,7 @@ class MathPlotter(PlotInteraction):
         self._paints:       List['_Paint'] = []      # surfaces recolor() can change
         self._show_grid:    bool = False
         self._grid_mode:    str = '2d'
+        self._warned_scale: Dict[str, bool] = {}
         self._grid_spacing: float = 1.0
         self._title:        str = ''
         self._xlabel:       str = ''
@@ -1890,7 +1980,7 @@ class MathPlotter(PlotInteraction):
         otherwise refine to full depth everywhere.
         """
         fn = self._resolve_fn(f, ('x',))
-        x_range = x_range or self.bounds.x_range
+        x_range = self._range(0, x_range)
         style = self._next_style(**kw)
         self._queue.append(dict(type='plot', fn=fn, x_range=x_range,
                                 n=n, style=style, adaptive=adaptive,
@@ -1955,7 +2045,7 @@ class MathPlotter(PlotInteraction):
         """Ribbon / band between f_lo(x) and f_hi(x)."""
         fn_lo = self._resolve_fn(f_lo, ('x',))
         fn_hi = self._resolve_fn(f_hi, ('x',))
-        x_range = x_range or self.bounds.x_range
+        x_range = self._range(0, x_range)
         style = self._next_style(**kw)
         self._queue.append(dict(type='band', fn_lo=fn_lo, fn_hi=fn_hi,
                                 x_range=x_range, n=n, style=style))
@@ -1974,8 +2064,8 @@ class MathPlotter(PlotInteraction):
         color_fn(x,y) colours it independently of its height; colormap alone
         colours by height; neither gives one solid colour."""
         fn = self._resolve_fn(f, ('x','y'))
-        x_range = x_range or self.bounds.x_range
-        y_range = y_range or self.bounds.y_range
+        x_range = self._range(0, x_range)
+        y_range = self._range(1, y_range)
         spec = self._color_spec(color_fn, ('x','y'), colormap,
                                 vmin, vmax, color_scale)
         style = self._next_style(**kw)
@@ -2026,8 +2116,8 @@ class MathPlotter(PlotInteraction):
                   resolution: int = 20, **kw) -> 'MathPlotter':
         """Wireframe of z=f(x,y) — surfaces lines along u/v isoparametric curves."""
         fn = self._resolve_fn(f, ('x','y'))
-        x_range = x_range or self.bounds.x_range
-        y_range = y_range or self.bounds.y_range
+        x_range = self._range(0, x_range)
+        y_range = self._range(1, y_range)
         style = self._next_style(**kw)
         self._queue.append(dict(type='wireframe', fn=fn,
                                 x_range=x_range, y_range=y_range,
@@ -2046,8 +2136,8 @@ class MathPlotter(PlotInteraction):
         spec = self._color_spec(color_fn, ('x','y'), colormap,
                                 vmin, vmax, color_scale)
         fn = self._resolve_fn(f, ('x','y'))
-        x_range = x_range or self.bounds.x_range
-        y_range = y_range or self.bounds.y_range
+        x_range = self._range(0, x_range)
+        y_range = self._range(1, y_range)
         style = self._next_style(**kw)
         self._queue.append(dict(type='colormap_surface', fn=fn,
                                 x_range=x_range, y_range=y_range,
@@ -2069,9 +2159,9 @@ class MathPlotter(PlotInteraction):
         style = self._next_style(**kw)
         self._queue.append(dict(type='isosurface', fn=fn, color_spec=spec,
                                 iso_value=iso_value,
-                                x_range=x_range or self.bounds.x_range,
-                                y_range=y_range or self.bounds.y_range,
-                                z_range=z_range or self.bounds.z_range,
+                                x_range=self._range(0, x_range),
+                                y_range=self._range(1, y_range),
+                                z_range=self._range(2, z_range),
                                 resolution=resolution, smooth=smooth, style=style))
         if self.debug: print(f"{_P}queued isosurface iso={iso_value}")
         return self
@@ -2105,8 +2195,8 @@ class MathPlotter(PlotInteraction):
                      x_range=None, y_range=None) -> 'MathPlotter':
         """Domain coloring for f(z): C→C."""
         fn = self._resolve_fn(f, ('z',))
-        x_range = x_range or self.bounds.x_range
-        y_range = y_range or self.bounds.y_range
+        x_range = self._range(0, x_range)
+        y_range = self._range(1, y_range)
         self._queue.append(dict(type='domain_color', fn=fn,
                                 resolution=resolution,
                                 x_range=x_range, y_range=y_range))
@@ -2271,13 +2361,147 @@ class MathPlotter(PlotInteraction):
         self._zlabel = z; return self
 
     def xlim(self, lo, hi) -> 'MathPlotter':
-        self.bounds.x_range = (lo, hi); return self
+        self.bounds.x_range = self.bounds.drawn_range(0, (lo, hi)); return self
 
     def ylim(self, lo, hi) -> 'MathPlotter':
-        self.bounds.y_range = (lo, hi); return self
+        self.bounds.y_range = self.bounds.drawn_range(1, (lo, hi)); return self
 
     def zlim(self, lo, hi) -> 'MathPlotter':
-        self.bounds.z_range = (lo, hi); return self
+        self.bounds.z_range = self.bounds.drawn_range(2, (lo, hi)); return self
+
+    # ── axis scales (matplotlib's xscale / yscale) ──
+
+    def xscale(self, scale: str = 'linear') -> 'MathPlotter':
+        """'log' draws x in powers of ten, as plt.xscale('log'); 'linear'
+        (the default) as usual. Call it before or after plotting."""
+        return self._set_scale(0, scale)
+
+    def yscale(self, scale: str = 'linear') -> 'MathPlotter':
+        """'log' or 'linear' y axis; see xscale."""
+        return self._set_scale(1, scale)
+
+    def zscale(self, scale: str = 'linear') -> 'MathPlotter':
+        """'log' or 'linear' z axis; see xscale."""
+        return self._set_scale(2, scale)
+
+    def loglog(self) -> 'MathPlotter':
+        """Log x and y axes."""
+        return self.xscale('log').yscale('log')
+
+    def semilogx(self) -> 'MathPlotter':
+        """Log x axis, linear y."""
+        return self.xscale('log').yscale('linear')
+
+    def semilogy(self) -> 'MathPlotter':
+        """Linear x axis, log y."""
+        return self.xscale('linear').yscale('log')
+
+    def get_xscale(self) -> str: return self.bounds.scales[0]
+    def get_yscale(self) -> str: return self.bounds.scales[1]
+    def get_zscale(self) -> str: return self.bounds.scales[2]
+
+    def _set_scale(self, axis: int, scale: str) -> 'MathPlotter':
+        b = self.bounds
+        old = b.scales[axis]
+        if check_scale(scale) == old:
+            return self
+        key = ('x_range', 'y_range', 'z_range')[axis]
+
+        def moved(rng):
+            lo, hi = (from_scale(float(r), old) for r in rng)
+            if scale == 'log' and (lo <= 0 or hi <= 0):
+                # Keep the positive part, as matplotlib's autoscale would
+                hi = hi if hi > 0 else 10.0
+                lo = lo if lo > 0 else min(hi / 1000.0, 0.1)
+            return tuple(float(to_scale(v, scale)) for v in (lo, hi))
+
+        home = list(b.home)
+        home[axis] = moved(home[axis])
+        b.home = tuple(home)
+        setattr(b, key, moved(getattr(b, key)))
+        scales = list(b.scales)
+        scales[axis] = scale
+        b.scales = tuple(scales)
+        for item in self._queue:            # their ranges are in drawn space
+            if item.get(key) is not None:
+                item[key] = moved(item[key])
+        if self.debug: print(f"{_P}{'xyz'[axis]}scale {scale}")
+        return self
+
+    def _range(self, axis: int, rng) -> Vec2:
+        """A plot method's data range along *axis* (None: the plot's own)
+        in drawn space."""
+        if rng is None or not len(rng):
+            return (self.bounds.x_range, self.bounds.y_range,
+                    self.bounds.z_range)[axis]
+        return self.bounds.drawn_range(axis, rng)
+
+    # What of each queued item is data along an axis. A function's entry is
+    # (axis of each argument or None, axis of its result or None).
+    _SCALED_FNS = {
+        'plot':      {'fn': ((0,), 1)},
+        'band':      {'fn_lo': ((0,), 1), 'fn_hi': ((0,), 1)},
+        'implicit':  {'fn': ((0, 1), None)},
+        'contour':   {'fn': ((0, 1), None)},
+        'heatmap':   {'fn': ((0, 1), None)},
+        'plot3d':    {'fn': ((0, 1), 2)},
+        'wireframe': {'fn': ((0, 1), 2)},
+        'colormap_surface': {'fn': ((0, 1), 2)},
+        'isosurface': {'fn': ((0, 1, 2), None)},
+        'plot_curve3d': {'fx': ((None,), 0), 'fy': ((None,), 1),
+                         'fz': ((None,), 2)},
+        'parametric_surface': {'fx': ((None, None), 0),
+                               'fy': ((None, None), 1),
+                               'fz': ((None, None), 2)},
+    }
+    _SCALED_POINTS = {'scatter': ('points',), 'line': ('p1', 'p2')}
+
+    def _scaled(self, item: Dict) -> Dict:
+        """*item* (a copy, changed in place) with its data moved to drawn
+        space on log axes."""
+        scales = self.bounds.scales
+        if all(sc == 'linear' for sc in scales):
+            return item
+        t = item.get('type')
+        for key, (ins, out) in self._SCALED_FNS.get(t, {}).items():
+            item[key] = self._scaled_fn(item[key], ins, out)
+        spec = item.get('color_spec')
+        if spec and spec.get('fn') is not None and t in self._SCALED_FNS \
+                and 'fn' in self._SCALED_FNS[t]:
+            ins = self._SCALED_FNS[t]['fn'][0]
+            item['color_spec'] = {**spec,
+                                  'fn': self._scaled_fn(spec['fn'], ins, None)}
+        if t == 'scatter':
+            pts = [self._scaled_point(p) for p in item['points']]
+            item['points'] = [p for p in pts if p is not None]
+        elif t == 'line':
+            p1, p2 = self._scaled_point(item['p1']), self._scaled_point(item['p2'])
+            if p1 is None or p2 is None:
+                return None
+            item['p1'], item['p2'] = p1, p2
+        elif t not in self._SCALED_FNS and not self._warned_scale.get(t):
+            self._warned_scale[t] = True
+            print(f"{_P}WARNING: {t} is drawn on linear axes only; "
+                  f"log axes leave it as it is")
+        return item
+
+    def _scaled_fn(self, fn, ins, out):
+        scales = self.bounds.scales
+        if not any(a is not None and scales[a] == 'log' for a in ins) and \
+                (out is None or scales[out] == 'linear'):
+            return fn
+
+        def drawn(*args):
+            args = [v if a is None else from_scale(v, scales[a])
+                    for v, a in zip(args, ins)] + list(args[len(ins):])
+            r = fn(*args)
+            return r if out is None else to_scale(r, scales[out])
+        return drawn
+
+    def _scaled_point(self, p):
+        q = tuple(float(to_scale(float(c), self.bounds.scales[i]))
+                  for i, c in enumerate(p[:3]))
+        return None if any(math.isnan(c) for c in q) else q
 
     # ══ GGPLOT / GRAMMAR-OF-GRAPHICS ALIASES ══
 
@@ -2372,6 +2596,8 @@ class MathPlotter(PlotInteraction):
         queue = self._queue if self._reveal is None else self._queue[:self._reveal]
         for item in queue:
             item = self._shown_part(item)
+            if item is not None:
+                item = self._scaled(item)
             if item is None:
                 continue
             try:
@@ -3492,9 +3718,15 @@ def create_plotter(world=None,
                    orientation: str = 'default',
                    ga_backend: str = 'vga',
                    debug: bool = False,
-                   advanced_debug: bool = False) -> MathPlotter:
+                   advanced_debug: bool = False,
+                   xscale: str = 'linear',
+                   yscale: str = 'linear',
+                   zscale: str = 'linear') -> MathPlotter:
     """
     Convenience constructor.
+
+    xscale / yscale / zscale — 'linear' or 'log' (powers of ten, as in
+        matplotlib); the ranges are data values, > 0 on a log axis.
 
     orientation — controls how math-space axes map to UE world-space axes.
         'default'           identity (math X→UE X, Y→UE Y, Z→UE Z)
@@ -3527,7 +3759,8 @@ def create_plotter(world=None,
         p.show()
     """
     bounds = PlotBounds(x_range, y_range, z_range, units_per_uu, orientation)
-    return MathPlotter(world=world, origin=origin,
-                       bounds=bounds, zoom=zoom,
-                       ga_backend=ga_backend,
-                       debug=debug, advanced_debug=advanced_debug)
+    p = MathPlotter(world=world, origin=origin,
+                    bounds=bounds, zoom=zoom,
+                    ga_backend=ga_backend,
+                    debug=debug, advanced_debug=advanced_debug)
+    return p.xscale(xscale).yscale(yscale).zscale(zscale)
